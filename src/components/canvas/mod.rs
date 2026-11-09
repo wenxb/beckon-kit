@@ -98,6 +98,9 @@ impl RenderOnce for Canvas {
         let down_input = input.clone();
         let down_compiled = compiled.clone();
         let down_callback = self.callback.clone();
+        let wheel_input = input.clone();
+        let wheel_compiled = compiled.clone();
+        let wheel_callback = self.callback.clone();
         let selector = self.id.to_string();
         let ring = theme.colors.focus;
         let width = px(self.scene.width);
@@ -134,6 +137,26 @@ impl RenderOnce for Canvas {
                     callback(&event, window, cx);
                 }
                 cx.stop_propagation();
+            })
+            .on_scroll_wheel(move |event, window, cx| {
+                let state = wheel_input.read(cx);
+                let local = state.local(event.position);
+                if !state.bounds.contains(&event.position)
+                    || !wheel_compiled.read(cx).scene.viewport().contains(local)
+                {
+                    return;
+                }
+                let pixel_delta = event.delta.pixel_delta(px(20.0));
+                let delta = Point {
+                    x: f32::from(pixel_delta.x),
+                    y: f32::from(pixel_delta.y),
+                };
+                let target = wheel_compiled.read(cx).hit_test(local).map(str::to_owned);
+                let event = state.wheel(event.position, delta, target);
+                if let (Some(event), Some(callback)) = (event, &wheel_callback) {
+                    callback(&event, window, cx);
+                    cx.stop_propagation();
+                }
             });
         let bounds_input = input.clone();
         let bounds_compiled = compiled.clone();
@@ -147,21 +170,40 @@ impl RenderOnce for Canvas {
                 move |bounds, _, window, cx| {
                     compiled.update(cx, |compiled, cx| compiled.paint(bounds, window, cx));
                     let move_input = input.clone();
+                    let move_compiled = compiled.clone();
                     let move_callback = callback.clone();
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture || !move_input.read(cx).active() {
+                        if phase != DispatchPhase::Capture {
                             return;
                         }
-                        let phase = if event.pressed_button == Some(MouseButton::Left) {
-                            Phase::Move
-                        } else {
-                            Phase::Cancel
-                        };
-                        let event =
-                            move_input.update(cx, |input, _| input.next(phase, event.position));
+                        if move_input.read(cx).active() {
+                            let phase = if event.pressed_button == Some(MouseButton::Left) {
+                                Phase::Move
+                            } else {
+                                Phase::Cancel
+                            };
+                            let event =
+                                move_input.update(cx, |input, _| input.next(phase, event.position));
+                            if let (Some(event), Some(callback)) = (event, &move_callback) {
+                                callback(&event, window, cx);
+                                cx.stop_propagation();
+                            }
+                            return;
+                        }
+                        if event.pressed_button.is_some() {
+                            return;
+                        }
+                        let state = move_input.read(cx);
+                        let local = state.local(event.position);
+                        if !state.bounds.contains(&event.position)
+                            || !move_compiled.read(cx).scene.viewport().contains(local)
+                        {
+                            return;
+                        }
+                        let target = move_compiled.read(cx).hit_test(local).map(str::to_owned);
+                        let event = state.hover(event.position, target);
                         if let (Some(event), Some(callback)) = (event, &move_callback) {
                             callback(&event, window, cx);
-                            cx.stop_propagation();
                         }
                     });
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {

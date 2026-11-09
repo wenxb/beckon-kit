@@ -278,18 +278,20 @@ fn window_capture_survives_scene_adoption_and_releases_outside_viewport(cx: &mut
     );
     frame(cx, window);
     entity.read_with(cx, |this, _| {
+        let drag: Vec<_> = this
+            .events
+            .iter()
+            .filter(|event| event.phase != Phase::Hover)
+            .collect();
         assert_eq!(
-            this.events
-                .iter()
-                .map(|event| event.phase)
-                .collect::<Vec<_>>(),
+            drag.iter().map(|event| event.phase).collect::<Vec<_>>(),
             [Phase::Down, Phase::Move, Phase::Up]
         );
-        for event in &this.events {
+        for event in &drag {
             assert_eq!(event.origin, Point { x: 20.0, y: 20.0 });
             assert_eq!(event.target.as_deref(), Some("original"));
         }
-        assert_eq!(this.events[2].position, Point { x: 280.0, y: 180.0 });
+        assert_eq!(drag[2].position, Point { x: 280.0, y: 180.0 });
     });
 }
 
@@ -326,13 +328,13 @@ fn lost_primary_button_cancels_capture_and_canvas_has_focus_and_alternative(
     );
     frame(cx, window);
     entity.read_with(cx, |this, _| {
-        assert_eq!(
-            this.events
-                .iter()
-                .map(|event| event.phase)
-                .collect::<Vec<_>>(),
-            [Phase::Down, Phase::Cancel]
-        );
+        let drag: Vec<_> = this
+            .events
+            .iter()
+            .filter(|event| event.phase != Phase::Hover)
+            .map(|event| event.phase)
+            .collect();
+        assert_eq!(drag, [Phase::Down, Phase::Cancel]);
         assert_eq!(this.semantics.borrow().label(), Some("Annotation"));
         assert!(
             this.semantics

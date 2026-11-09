@@ -153,11 +153,24 @@ pub enum Node {
         fill: Option<Hsla>,
         stroke: Option<Stroke>,
     },
+    Ellipse {
+        id: String,
+        rect: Rect,
+        fill: Option<Hsla>,
+        stroke: Option<Stroke>,
+    },
     Arrow {
         id: String,
         from: Point,
         to: Point,
         stroke: Stroke,
+    },
+    Path {
+        id: String,
+        points: Vec<Point>,
+        closed: bool,
+        fill: Option<Hsla>,
+        stroke: Option<Stroke>,
     },
     /// `origin` is the top-left of the native shaped line's typographic box.
     Text {
@@ -180,6 +193,8 @@ pub enum Phase {
     Move,
     Up,
     Cancel,
+    Hover,
+    Wheel,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,4 +203,5 @@ pub struct PointerEvent {
     pub position: Point,
     pub origin: Point,
     pub target: Option<String>,
+    pub delta: Option<Point>,
 }

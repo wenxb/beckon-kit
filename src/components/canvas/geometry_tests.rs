@@ -140,3 +140,49 @@ fn capture_preserves_down_target_and_origin_after_adoption_and_cancels_once() {
     assert_eq!(cancelled.phase, Phase::Cancel);
     assert!(input.next(Phase::Up, point(px(410.0), px(260.0))).is_none());
 }
+
+#[test]
+fn ellipse_and_path_hit_testing_distinguish_filled_interior_from_stroke_only() {
+    let bounds = Rect {
+        x: 10.0,
+        y: 10.0,
+        width: 40.0,
+        height: 20.0,
+    };
+    let ring = HitShape::Ellipse {
+        rect: bounds,
+        filled: false,
+        stroke: 4.0,
+    };
+    assert!(ring.contains(Point { x: 10.0, y: 20.0 }));
+    assert!(!ring.contains(Point { x: 30.0, y: 20.0 }));
+    assert!(!ring.contains(Point { x: 11.0, y: 11.0 }));
+    let disk = HitShape::Ellipse {
+        rect: bounds,
+        filled: true,
+        stroke: 0.0,
+    };
+    assert!(disk.contains(Point { x: 30.0, y: 20.0 }));
+    assert!(!disk.contains(Point { x: 11.0, y: 11.0 }));
+
+    let triangle = vec![
+        Point { x: 0.0, y: 0.0 },
+        Point { x: 40.0, y: 0.0 },
+        Point { x: 20.0, y: 30.0 },
+    ];
+    let open_poly = HitShape::Path {
+        points: triangle.clone(),
+        closed: false,
+        filled: false,
+        tolerance: 3.0,
+    };
+    assert!(open_poly.contains(Point { x: 20.0, y: 1.0 }));
+    assert!(!open_poly.contains(Point { x: 20.0, y: 15.0 }));
+    let filled_poly = HitShape::Path {
+        points: triangle,
+        closed: true,
+        filled: true,
+        tolerance: 3.0,
+    };
+    assert!(filled_poly.contains(Point { x: 20.0, y: 15.0 }));
+}

@@ -43,6 +43,7 @@ impl Input {
             position,
             origin: position,
             target,
+            delta: None,
         })
     }
 
@@ -61,10 +62,45 @@ impl Input {
             position,
             origin: drag.origin,
             target: drag.target.clone(),
+            delta: None,
         };
         if matches!(phase, Phase::Up | Phase::Cancel) {
             self.drag = None;
         }
         Some(event)
+    }
+
+    pub fn hover(
+        &self,
+        position: gpui::Point<Pixels>,
+        target: Option<String>,
+    ) -> Option<PointerEvent> {
+        let position = self.transform.inverse_point(self.local(position))?;
+        Some(PointerEvent {
+            phase: Phase::Hover,
+            position,
+            origin: position,
+            target,
+            delta: None,
+        })
+    }
+
+    pub fn wheel(
+        &self,
+        position: gpui::Point<Pixels>,
+        delta: Point,
+        target: Option<String>,
+    ) -> Option<PointerEvent> {
+        if !delta.x.is_finite() || !delta.y.is_finite() {
+            return None;
+        }
+        let position = self.transform.inverse_point(self.local(position))?;
+        Some(PointerEvent {
+            phase: Phase::Wheel,
+            position,
+            origin: position,
+            target,
+            delta: Some(delta),
+        })
     }
 }

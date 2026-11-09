@@ -31,9 +31,9 @@ enum Drawing {
         fill: Option<Hsla>,
         stroke: Option<Stroke>,
     },
-    Arrow {
-        path: Path<Pixels>,
-        color: Hsla,
+    Paths {
+        fill: Option<(Path<Pixels>, Hsla)>,
+        stroke: Option<(Path<Pixels>, Hsla)>,
     },
     Text {
         origin: Point,
@@ -115,6 +115,46 @@ impl Compiled {
                     });
                     alternative.push_str(&format!("Rectangle {id}. "));
                 }
+                Node::Ellipse {
+                    id,
+                    rect,
+                    fill,
+                    stroke,
+                } => {
+                    let rect = transform.map_rect(*rect);
+                    if rect.width <= 0.0 || rect.height <= 0.0 {
+                        continue;
+                    }
+                    let stroke_width = stroke.map_or(0.0, |s| s.width * transform.scale);
+                    let fill_path = fill.and_then(|color| {
+                        let mut builder = PathBuilder::fill();
+                        push_ellipse(&mut builder, rect);
+                        builder.build().ok().map(|path| (path, color))
+                    });
+                    let stroke_path = stroke.and_then(|s| {
+                        let mut builder = PathBuilder::stroke(px(stroke_width));
+                        push_ellipse(&mut builder, rect);
+                        builder.build().ok().map(|path| (path, s.color))
+                    });
+                    self.leaves.push(Leaf {
+                        id: id.clone(),
+                        clip,
+                        hit: HitShape::Ellipse {
+                            rect,
+                            filled: fill.is_some(),
+                            stroke: if stroke.is_some() {
+                                stroke_width.max(6.0)
+                            } else {
+                                0.0
+                            },
+                        },
+                        drawing: Drawing::Paths {
+                            fill: fill_path,
+                            stroke: stroke_path,
+                        },
+                    });
+                    alternative.push_str(&format!("Ellipse {id}. "));
+                }
                 Node::Arrow {
                     id,
                     from,
@@ -141,12 +181,55 @@ impl Compiled {
                             points,
                             tolerance: (width / 2.0).max(3.0),
                         },
-                        drawing: Drawing::Arrow {
-                            path: path.build().expect("valid canvas arrow"),
-                            color: stroke.color,
+                        drawing: Drawing::Paths {
+                            fill: None,
+                            stroke: Some((path.build().expect("valid canvas arrow"), stroke.color)),
                         },
                     });
                     alternative.push_str(&format!("Arrow {id}. "));
+                }
+                Node::Path {
+                    id,
+                    points,
+                    closed,
+                    fill,
+                    stroke,
+                } => {
+                    if points.len() < 2 {
+                        continue;
+                    }
+                    let mapped: Vec<Point> =
+                        points.iter().map(|pt| transform.map_point(*pt)).collect();
+                    let stroke_width = stroke.map_or(0.0, |s| s.width * transform.scale);
+                    let fill_path = fill.filter(|_| *closed && mapped.len() >= 3).and_then(|color| {
+                        let mut builder = PathBuilder::fill();
+                        push_polyline(&mut builder, &mapped, true);
+                        builder.build().ok().map(|path| (path, color))
+                    });
+                    let stroke_path = stroke.and_then(|s| {
+                        let mut builder = PathBuilder::stroke(px(stroke_width));
+                        push_polyline(&mut builder, &mapped, *closed);
+                        builder.build().ok().map(|path| (path, s.color))
+                    });
+                    self.leaves.push(Leaf {
+                        id: id.clone(),
+                        clip,
+                        hit: HitShape::Path {
+                            points: mapped,
+                            closed: *closed,
+                            filled: fill_path.is_some(),
+                            tolerance: if stroke.is_some() {
+                                (stroke_width / 2.0).max(3.0)
+                            } else {
+                                0.0
+                            },
+                        },
+                        drawing: Drawing::Paths {
+                            fill: fill_path,
+                            stroke: stroke_path,
+                        },
+                    });
+                    alternative.push_str(&format!("Path {id}. "));
                 }
                 Node::Text {
                     id,
@@ -210,14 +293,15 @@ impl Compiled {
             return;
         }
         for leaf in &mut self.leaves {
-            if let Drawing::Arrow { path, .. } = &mut leaf.drawing {
-                path.bounds.origin += offset;
-                for vertex in &mut path.vertices {
-                    vertex.xy_position += offset;
+            if let Drawing::Paths { fill, stroke } = &mut leaf.drawing {
+                if let Some((path, _)) = fill {
+                    offset_path(path, offset);
+                }
+                if let Some((path, _)) = stroke {
+                    offset_path(path, offset);
                 }
             }
         }
-        self.paint_origin = origin;
     }
 
     pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
@@ -265,9 +349,14 @@ impl Compiled {
                                     );
                                 }
                             }
-                            Drawing::Arrow { path, color } => {
+                            Drawing::Paths { fill, stroke } => {
                                 // GPUI consumes paths; the cached tessellation is only copied for submission.
-                                window.paint_path(path.clone(), *color);
+                                if let Some((path, color)) = fill {
+                                    window.paint_path(path.clone(), *color);
+                                }
+                                if let Some((path, color)) = stroke {
+                                    window.paint_path(path.clone(), *color);
+                                }
                             }
                             Drawing::Text {
                                 origin,
@@ -301,4 +390,56 @@ fn gpui_bounds(rect: Rect, origin: gpui::Point<Pixels>) -> Bounds<Pixels> {
         origin + point(px(rect.x), px(rect.y)),
         size(px(rect.width), px(rect.height)),
     )
+}
+
+fn offset_path(path: &mut Path<Pixels>, offset: gpui::Point<Pixels>) {
+    path.bounds.origin += offset;
+    for vertex in &mut path.vertices {
+        vertex.xy_position += offset;
+    }
+}
+
+fn push_ellipse(builder: &mut PathBuilder, rect: Rect) {
+    const KAPPA: f32 = 0.552_284_8;
+    let rx = rect.width / 2.0;
+    let ry = rect.height / 2.0;
+    let cx = rect.x + rx;
+    let cy = rect.y + ry;
+    let ox = rx * KAPPA;
+    let oy = ry * KAPPA;
+    builder.move_to(point(px(cx), px(cy - ry)));
+    builder.cubic_bezier_to(
+        point(px(cx + rx), px(cy)),
+        point(px(cx + ox), px(cy - ry)),
+        point(px(cx + rx), px(cy - oy)),
+    );
+    builder.cubic_bezier_to(
+        point(px(cx), px(cy + ry)),
+        point(px(cx + rx), px(cy + oy)),
+        point(px(cx + ox), px(cy + ry)),
+    );
+    builder.cubic_bezier_to(
+        point(px(cx - rx), px(cy)),
+        point(px(cx - ox), px(cy + ry)),
+        point(px(cx - rx), px(cy + oy)),
+    );
+    builder.cubic_bezier_to(
+        point(px(cx), px(cy - ry)),
+        point(px(cx - rx), px(cy - oy)),
+        point(px(cx - ox), px(cy - ry)),
+    );
+    builder.close();
+}
+
+fn push_polyline(builder: &mut PathBuilder, points: &[Point], closed: bool) {
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    builder.move_to(gpui_point(*first));
+    for pt in rest {
+        builder.line_to(gpui_point(*pt));
+    }
+    if closed {
+        builder.close();
+    }
 }
