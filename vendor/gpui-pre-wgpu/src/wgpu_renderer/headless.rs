@@ -16,7 +16,7 @@ impl HeadlessRenderTarget {
 
 pub struct WgpuHeadlessRenderer {
     context: WgpuContext,
-    pub(super) core: WgpuRendererCore,
+    pub(crate) core: WgpuRendererCore,
     pub(super) render_target: Option<HeadlessRenderTarget>,
     transparent: bool,
     observed_error_generation: u64,

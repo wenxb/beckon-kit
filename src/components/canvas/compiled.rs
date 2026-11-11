@@ -25,6 +25,7 @@ struct Leaf {
     drawing: Drawing,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum Drawing {
     Rect {
         rect: Rect,
@@ -292,6 +293,7 @@ impl Compiled {
         if offset == point(px(0.0), px(0.0)) {
             return;
         }
+        self.paint_origin = origin;
         for leaf in &mut self.leaves {
             if let Drawing::Paths { fill, stroke } = &mut leaf.drawing {
                 if let Some((path, _)) = fill {

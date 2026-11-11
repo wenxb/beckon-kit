@@ -52,6 +52,10 @@ pub unsafe fn new_renderer(
     MetalRenderer::new(context, transparent)
 }
 
+pub fn new_overlay_renderer(context: self::Context, base: &Renderer) -> Renderer {
+    crate::fast::composition::new_overlay_renderer(context, base)
+}
+
 pub struct InstanceBufferPool {
     buffer_size: usize,
     buffers: Vec<metal::Buffer>,
@@ -108,34 +112,35 @@ impl InstanceBufferPool {
 }
 
 pub struct MetalRenderer {
-    device: metal::Device,
+    pub(crate) device: metal::Device,
     layer: Option<metal::MetalLayer>,
     is_apple_gpu: bool,
-    is_unified_memory: bool,
+    pub(crate) is_unified_memory: bool,
     presents_with_transaction: bool,
     /// For headless rendering, tracks whether output should be opaque
-    opaque: bool,
-    command_queue: CommandQueue,
-    paths_rasterization_pipeline_state: metal::RenderPipelineState,
+    pub(crate) opaque: bool,
+    pub(crate) command_queue: CommandQueue,
+    pub(crate) paths_rasterization_pipeline_state: metal::RenderPipelineState,
     path_sprites_pipeline_state: metal::RenderPipelineState,
     shadows_pipeline_state: metal::RenderPipelineState,
     quads_pipeline_state: metal::RenderPipelineState,
     underlines_pipeline_state: metal::RenderPipelineState,
     monochrome_sprites_pipeline_state: metal::RenderPipelineState,
-    polychrome_sprites_pipeline_state: metal::RenderPipelineState,
+    pub(crate) polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
-    unit_vertices: metal::Buffer,
+    pub(crate) unit_vertices: metal::Buffer,
     #[allow(clippy::arc_with_non_send_sync)]
-    instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
-    sprite_atlas: Arc<MetalAtlas>,
+    pub(crate) instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
+    pub(crate) sprite_atlas: Arc<MetalAtlas>,
     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
-    path_intermediate_texture: Option<metal::Texture>,
-    path_intermediate_msaa_texture: Option<metal::Texture>,
+    pub(crate) path_intermediate_texture: Option<metal::Texture>,
+    pub(crate) path_intermediate_msaa_texture: Option<metal::Texture>,
     path_sample_count: u32,
     /// Offscreen render target reused across `render_scene` calls when
     /// rendering headlessly without reading pixels back.
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     headless_render_target: Option<metal::Texture>,
+    pub(crate) fast_layers: crate::fast::layers::TileCache,
 }
 
 #[repr(C)]
@@ -174,7 +179,7 @@ impl MetalRenderer {
         Self::new_internal(device, Some(layer), !transparent, instance_buffer_pool)
     }
 
-    fn configure_layer(layer: &metal::MetalLayerRef, device: &metal::DeviceRef, transparent: bool) {
+    pub(crate) fn configure_layer(layer: &metal::MetalLayerRef, device: &metal::DeviceRef, transparent: bool) {
         layer.set_device(device);
         layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
         // Support direct-to-display rendering if the window is not transparent
@@ -242,7 +247,7 @@ impl MetalRenderer {
         })
     }
 
-    fn new_internal(
+    pub(crate) fn new_internal(
         device: metal::Device,
         layer: Option<metal::MetalLayer>,
         opaque: bool,
@@ -408,6 +413,7 @@ impl MetalRenderer {
             path_sample_count: PATH_SAMPLE_COUNT,
             #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
             headless_render_target: None,
+            fast_layers: crate::fast::layers::TileCache::default(),
         }
     }
 
@@ -438,9 +444,10 @@ impl MetalRenderer {
             layer.set_drawable_size(CGSize::new(size.width.0 as f64, size.height.0 as f64));
         }
         self.update_path_intermediate_textures(size);
+        crate::fast::layers::TileCache::clear(&mut self.fast_layers);
     }
 
-    fn update_path_intermediate_textures(&mut self, size: Size<DevicePixels>) {
+    pub(crate) fn update_path_intermediate_textures(&mut self, size: Size<DevicePixels>) {
         // We are uncertain when this happens, but sometimes size can be 0 here. Most likely before
         // the layout pass on window creation. Zero-sized texture creation causes SIGABRT.
         // https://github.com/zed-industries/zed/issues/36229
@@ -532,12 +539,13 @@ impl MetalRenderer {
         }
     }
 
-    fn render_frame(
+    pub(crate) fn render_frame(
         &mut self,
         scene: &Scene,
         texture: &metal::TextureRef,
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
+        crate::fast::layers::raster::rasterize_tiles(self, scene);
         let mut writer = InstanceBufferWriter::new(
             &self.device,
             &self.instance_buffer_pool,
@@ -717,6 +725,16 @@ impl MetalRenderer {
         texture: &metal::TextureRef,
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
+        if let Some(command_buffer) = crate::fast::paths::draw_primitives_to_texture(
+            self,
+            scene,
+            instance_bindings,
+            writer,
+            texture,
+            viewport_size,
+        )? {
+            return Ok(command_buffer);
+        }
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue.new_command_buffer();
         let alpha = if self.opaque { 1. } else { 0. };
@@ -804,7 +822,7 @@ impl MetalRenderer {
         Ok(command_buffer.to_owned())
     }
 
-    fn draw_paths_to_intermediate(
+    pub(crate) fn draw_paths_to_intermediate(
         &self,
         paths: &[Path<ScaledPixels>],
         writer: &mut InstanceBufferWriter,
@@ -874,7 +892,7 @@ impl MetalRenderer {
         Ok(true)
     }
 
-    fn draw_shadows(
+    pub(crate) fn draw_shadows(
         &self,
         shadows: Range<usize>,
         instance_bindings: &InstanceBindings,
@@ -916,7 +934,7 @@ impl MetalRenderer {
         );
     }
 
-    fn draw_quads(
+    pub(crate) fn draw_quads(
         &self,
         quads: Range<usize>,
         instance_bindings: &InstanceBindings,
@@ -958,7 +976,7 @@ impl MetalRenderer {
         );
     }
 
-    fn draw_paths_from_intermediate(
+    pub(crate) fn draw_paths_from_intermediate(
         &self,
         paths: &[Path<ScaledPixels>],
         writer: &mut InstanceBufferWriter,
@@ -1029,7 +1047,7 @@ impl MetalRenderer {
         Ok(())
     }
 
-    fn draw_underlines(
+    pub(crate) fn draw_underlines(
         &self,
         underlines: Range<usize>,
         instance_bindings: &InstanceBindings,
@@ -1071,7 +1089,7 @@ impl MetalRenderer {
         );
     }
 
-    fn draw_monochrome_sprites(
+    pub(crate) fn draw_monochrome_sprites(
         &self,
         texture_id: AtlasTextureId,
         sprites: Range<usize>,
@@ -1127,7 +1145,7 @@ impl MetalRenderer {
         );
     }
 
-    fn draw_polychrome_sprites(
+    pub(crate) fn draw_polychrome_sprites(
         &self,
         texture_id: AtlasTextureId,
         sprites: Range<usize>,
@@ -1136,6 +1154,16 @@ impl MetalRenderer {
         command_encoder: &metal::RenderCommandEncoderRef,
     ) {
         if sprites.is_empty() {
+            return;
+        }
+        if crate::fast::layers::composite::draw_tiles(
+            self,
+            texture_id,
+            &sprites,
+            instance_bindings,
+            viewport_size,
+            command_encoder,
+        ) {
             return;
         }
 
@@ -1183,7 +1211,7 @@ impl MetalRenderer {
         );
     }
 
-    fn draw_surfaces(
+    pub(crate) fn draw_surfaces(
         &mut self,
         surfaces: &[PaintSurface],
         first_surface: usize,
@@ -1279,7 +1307,7 @@ impl MetalRenderer {
     }
 }
 
-fn new_command_encoder_for_texture<'a>(
+pub(crate) fn new_command_encoder_for_texture<'a>(
     command_buffer: &'a metal::CommandBufferRef,
     texture: &'a metal::TextureRef,
     viewport_size: Size<DevicePixels>,
@@ -1308,6 +1336,7 @@ fn new_command_encoder_for_texture<'a>(
         znear: 0.0,
         zfar: 1.0,
     });
+    crate::fast::rounded_clip::default_mask(command_encoder);
     command_encoder
 }
 
@@ -1449,21 +1478,21 @@ fn build_path_rasterization_pipeline_state(
 }
 
 #[derive(Clone)]
-struct InstanceBinding {
-    buffer: metal::Buffer,
-    offset: usize,
+pub(crate) struct InstanceBinding {
+    pub(crate) buffer: metal::Buffer,
+    pub(crate) offset: usize,
 }
 
-struct InstanceBindings {
-    quads: InstanceBinding,
-    shadows: InstanceBinding,
-    underlines: InstanceBinding,
-    monochrome_sprites: InstanceBinding,
-    polychrome_sprites: InstanceBinding,
-    surfaces: InstanceBinding,
+pub(crate) struct InstanceBindings {
+    pub(crate) quads: InstanceBinding,
+    pub(crate) shadows: InstanceBinding,
+    pub(crate) underlines: InstanceBinding,
+    pub(crate) monochrome_sprites: InstanceBinding,
+    pub(crate) polychrome_sprites: InstanceBinding,
+    pub(crate) surfaces: InstanceBinding,
 }
 
-fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<InstanceBindings> {
+pub(crate) fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<InstanceBindings> {
     Ok(InstanceBindings {
         quads: writer.write(&scene.quads)?,
         shadows: writer.write(&scene.shadows)?,
@@ -1477,7 +1506,7 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
     })
 }
 
-struct InstanceBufferWriter {
+pub(crate) struct InstanceBufferWriter {
     device: metal::Device,
     pool: Arc<Mutex<InstanceBufferPool>>,
     unified_memory: bool,
@@ -1487,7 +1516,7 @@ struct InstanceBufferWriter {
 }
 
 impl InstanceBufferWriter {
-    fn new(
+    pub(crate) fn new(
         device: &metal::Device,
         pool: &Arc<Mutex<InstanceBufferPool>>,
         unified_memory: bool,
@@ -1525,7 +1554,7 @@ impl InstanceBufferWriter {
         Ok((binding, values))
     }
 
-    fn write<T>(&mut self, values: &[T]) -> Result<InstanceBinding> {
+    pub(crate) fn write<T>(&mut self, values: &[T]) -> Result<InstanceBinding> {
         let (binding, destination) = self.allocate::<T>(values.len())?;
         unsafe {
             ptr::copy_nonoverlapping(
@@ -1537,7 +1566,7 @@ impl InstanceBufferWriter {
         Ok(binding)
     }
 
-    fn write_iter<T>(
+    pub(crate) fn write_iter<T>(
         &mut self,
         values: impl ExactSizeIterator<Item = T>,
     ) -> Result<InstanceBinding> {
@@ -1574,7 +1603,7 @@ impl InstanceBufferWriter {
         Ok(())
     }
 
-    fn finish(self) -> InstanceBuffer {
+    pub(crate) fn finish(self) -> InstanceBuffer {
         let Self {
             unified_memory,
             filled,
@@ -1630,7 +1659,7 @@ enum UnderlineInputIndex {
 }
 
 #[repr(C)]
-enum SpriteInputIndex {
+pub(crate) enum SpriteInputIndex {
     Vertices = 0,
     Sprites = 1,
     ViewportSize = 2,
@@ -1649,7 +1678,7 @@ enum SurfaceInputIndex {
 }
 
 #[repr(C)]
-enum PathRasterizationInputIndex {
+pub(crate) enum PathRasterizationInputIndex {
     Vertices = 0,
     ViewportSize = 1,
 }

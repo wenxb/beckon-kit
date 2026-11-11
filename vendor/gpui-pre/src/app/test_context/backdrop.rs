@@ -9,7 +9,11 @@ impl TestAppContext {
             .0
             .lock()
             .backdrop_blur_supported_override = Some(supported);
-        self.update_window(window, |_, window, _| window.refresh())
-            .expect("refresh test blur capability");
+        self.update_window(window, |_, window, _| {
+            window.rendered_frame.retained.clear();
+            window.fast_layers.layers.clear();
+            window.refresh();
+        })
+        .expect("refresh test blur capability");
     }
 }

@@ -158,6 +158,9 @@ impl Scene {
                     Item::Operation(PaintOperation::Primitive(p)) => scene.insert_primitive(p),
                     Item::Operation(PaintOperation::StartLayer(b)) => scene.push_layer(b),
                     Item::Operation(PaintOperation::EndLayer) => scene.pop_layer(),
+                    Item::Operation(PaintOperation::FastRoundedClip(fast_clip)) => {
+                        crate::fast::rounded_clip::record(scene, fast_clip)
+                    }
                     Item::Operation(_) => unreachable!(),
                     Item::Group(id) => {
                         let group = groups.remove(&id).unwrap();
@@ -177,7 +180,9 @@ impl Scene {
                 }
             }
         }
+        let layers = std::mem::take(&mut self.layers);
         self.clear();
+        self.layers = layers;
         append(root, &mut groups, self);
         self.paint_operations = operations;
     }

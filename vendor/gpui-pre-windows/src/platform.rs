@@ -503,6 +503,7 @@ fn translate_accelerator(msg: &MSG) -> Option<()> {
     if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
         return None;
     }
+    crate::fast::composition::is_gpui_window(msg.hwnd)?;
 
     let result = unsafe {
         SendMessageW(
@@ -1761,7 +1762,7 @@ fn handle_gpu_device_lost(
     Ok(())
 }
 
-const PLATFORM_WINDOW_CLASS_NAME: PCWSTR = w!("Zed::PlatformWindow");
+const PLATFORM_WINDOW_CLASS_NAME: PCWSTR = crate::fast::class_names::PLATFORM_WINDOW;
 
 fn register_platform_window_class() {
     let wc = WNDCLASSW {

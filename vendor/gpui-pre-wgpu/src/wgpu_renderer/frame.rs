@@ -10,6 +10,17 @@ impl WgpuRendererCore {
         use_backdrop: bool,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
+        if true {
+            return crate::fast::frame::record_frame(
+                self,
+                scene,
+                frame_view,
+                target_view,
+                size,
+                use_backdrop,
+                clear_color,
+            );
+        }
         let mut instance_offset = 0;
         let instance_bindings = self
             .write_instances(scene, &mut instance_offset)
@@ -49,6 +60,7 @@ impl WgpuRendererCore {
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
+            crate::fast::rounded_clip::bind_unmasked(&mut pass, self.resources());
 
             let mut clip_depth = 0usize;
             for batch in scene.batches() {
@@ -87,6 +99,7 @@ impl WgpuRendererCore {
                             depth_stencil_attachment: None,
                             ..Default::default()
                         });
+                        crate::fast::rounded_clip::bind_unmasked(&mut pass, self.resources());
                     }
                     PrimitiveBatch::BackdropBlurs(range) => {
                         if !use_backdrop {
@@ -112,6 +125,7 @@ impl WgpuRendererCore {
                             depth_stencil_attachment: None,
                             ..Default::default()
                         });
+                        crate::fast::rounded_clip::bind_unmasked(&mut pass, self.resources());
                     }
                     PrimitiveBatch::Quads(range) => self.draw_instances(
                         &instance_bindings.quads,
@@ -152,6 +166,7 @@ impl WgpuRendererCore {
                             depth_stencil_attachment: None,
                             ..Default::default()
                         });
+                        crate::fast::rounded_clip::bind_unmasked(&mut pass, self.resources());
 
                         if rasterized {
                             self.draw_paths_from_intermediate(
