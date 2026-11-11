@@ -113,7 +113,7 @@ impl FrameGeometry {
             },
             normal_inset: normal,
             resize_width: if client && resizable && !fullscreen {
-                px(6.0)
+                px(10.0)
             } else {
                 px(0.0)
             },

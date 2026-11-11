@@ -213,10 +213,15 @@ impl<V: Render + 'static> WindowRoot<V> {
         {
             let g = &self.status.geometry;
             if self.status.owner == FrameOwner::Client {
-                window.set_input_region(Some(&[g
-                    .visible
-                    .dilate(g.resize_width)
-                    .intersect(&g.surface)]));
+                let raw = g.visible.dilate(g.resize_width).intersect(&g.surface);
+                let left = raw.left().floor().max(px(0.0));
+                let top = raw.top().floor().max(px(0.0));
+                let right = raw.right().ceil().min(g.surface.right());
+                let bottom = raw.bottom().ceil().min(g.surface.bottom());
+                window.set_input_region(Some(&[gpui::Bounds::new(
+                    gpui::point(left, top),
+                    size((right - left).max(px(0.0)), (bottom - top).max(px(0.0))),
+                )]));
             } else {
                 window.set_input_region(None);
             }

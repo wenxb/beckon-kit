@@ -83,6 +83,14 @@ fn opaque_content_reaches_every_inner_corner_without_a_dark_seam() {
                             "corner exterior must stay transparent: {dx},{dy} {p:?}"
                         );
                     }
+                    if (-0.4..0.4).contains(&distance) {
+                        let expected_alpha = 0.5 - distance;
+                        let actual_alpha = p[3] as f32 / 255.0;
+                        assert!(
+                            (actual_alpha - expected_alpha).abs() <= 0.06,
+                            "corner outer arc must use single-pass coverage without double-AA puffiness: {dx},{dy} d={distance} alpha={actual_alpha} expected={expected_alpha}"
+                        );
+                    }
                     if color == 0xffffff && (-scale - 0.5..=-0.5).contains(&distance) {
                         assert_eq!(p[3], 255, "border inner antialias stays opaque");
                         assert!(
@@ -103,5 +111,47 @@ fn opaque_content_reaches_every_inner_corner_without_a_dark_seam() {
             }
         }
         assert!(checked > 24);
+    }
+}
+
+#[test]
+fn fractional_insets_snap_straight_edges_without_two_pixel_blur() {
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(()),
+        || {
+            Ok(Some(Box::new(
+                gpui_wgpu::WgpuHeadlessRenderer::new_with_transparency(true)?,
+            )))
+        },
+    );
+    let handle = cx.update(|cx| {
+        WindowConfig::new("FractionalSnap")
+            .size(size(px(160.0), px(120.0)))
+            .titlebar(TitlebarMode::None)
+            .theme(Theme::new(Appearance::Dark))
+            .client_style(|frame| {
+                frame
+                    .radius(px(16.0))
+                    .border(px(1.0), gpui::rgb(0x474747).into())
+                    .shadows(vec![gpui::BoxShadow {
+                        color: gpui::transparent_black(),
+                        offset: gpui::point(px(0.0), px(0.0)),
+                        blur_radius: px(5.5),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
+            })
+            .open(cx, |_, cx| cx.new(|_| Fill(0x262626)))
+            .unwrap()
+    });
+    let image = test_support::render_pixels(&mut cx, handle.into());
+    let mid_y = image.height() / 2;
+    for x in 0..image.width() {
+        let alpha = image.get_pixel(x, mid_y).0[3];
+        assert!(
+            alpha == 0 || alpha == 255,
+            "straight edge at x={x}, y={mid_y} must snap cleanly without subpixel alpha blur, got alpha={alpha}"
+        );
     }
 }

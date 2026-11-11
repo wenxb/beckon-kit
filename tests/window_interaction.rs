@@ -67,6 +67,64 @@ fn explicit_drag_and_eight_resize_directions_dispatch_native_requests(
 }
 
 #[gpui::test]
+fn border_rim_rounded_corners_and_keyboard_modality_still_resize(cx: &mut gpui::TestAppContext) {
+    let handle = open(
+        cx,
+        WindowConfig::new("边缘与圆角缩放")
+            .titlebar(TitlebarMode::None)
+            .client_style(|frame| frame.radius(px(16.0))),
+    );
+    test_support::render(cx, handle.into());
+    let b = handle
+        .read_with(cx, |root, _| root.frame_status().geometry.visible)
+        .unwrap();
+    for (edge, position) in [
+        // Straight visible 1px border & inner 2px rim
+        (ResizeEdge::Top, point(b.center().x, b.top() + px(1.5))),
+        (
+            ResizeEdge::Bottom,
+            point(b.center().x, b.bottom() - px(1.5)),
+        ),
+        (ResizeEdge::Left, point(b.left() + px(1.5), b.center().y)),
+        (ResizeEdge::Right, point(b.right() - px(1.5), b.center().y)),
+        // Outer 8px shadow band
+        (ResizeEdge::Right, point(b.right() + px(8.0), b.center().y)),
+        // 16px rounded corner 45-degree border (~4.7px inside b) and arc shoulder (10px along edge)
+        (
+            ResizeEdge::TopLeft,
+            point(b.left() + px(5.0), b.top() + px(5.0)),
+        ),
+        (
+            ResizeEdge::TopLeft,
+            point(b.left() + px(11.0), b.top() + px(1.0)),
+        ),
+        (
+            ResizeEdge::TopRight,
+            point(b.right() - px(5.0), b.top() + px(5.0)),
+        ),
+        (
+            ResizeEdge::BottomLeft,
+            point(b.left() + px(5.0), b.bottom() - px(5.0)),
+        ),
+        (
+            ResizeEdge::BottomRight,
+            point(b.right() - px(5.0), b.bottom() - px(5.0)),
+        ),
+    ] {
+        let before = cx.window_frame_requests(handle.into()).len();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        // Switch modality to keyboard first without a follow-up MouseMove at target.
+        visual.simulate_keystrokes("down");
+        visual.simulate_mouse_down(position, MouseButton::Left, Default::default());
+        assert!(
+            cx.window_frame_requests(handle.into())[before..]
+                .contains(&WindowFrameRequest::Resize(edge)),
+            "expected Resize({edge:?}) at {position:?}, visible={b:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn negotiation_removes_client_chrome_without_restoring_creation_size(
     cx: &mut gpui::TestAppContext,
 ) {
