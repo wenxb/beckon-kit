@@ -74,6 +74,7 @@ pub fn init(cx: &mut App) {
                 "BeckonKitSelectOpen",
                 &["enter", "space", "up", "down", "home", "end", "escape"][..],
             ),
+            ("BeckonKitPopover", &["escape"][..]),
         ] {
             cx.bind_keys(
                 keys.iter()

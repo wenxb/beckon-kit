@@ -16,6 +16,8 @@ pub struct BackdropBlur {
     pub sigma: ScaledPixels,
     /// Mix between the original and filtered backdrop, including ancestor opacity.
     pub opacity: f32,
+    /// Chroma saturation multiplier (1.0 is unchanged; > 1.0 boosts chroma).
+    pub saturation: f32,
 }
 
 impl From<BackdropBlur> for Primitive {

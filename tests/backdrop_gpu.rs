@@ -302,3 +302,51 @@ fn transparent_backdrops_filter_premultiplied_alpha_and_mix_instead_of_blending_
         );
     }
 }
+
+#[test]
+fn backdrop_saturation_enhances_chroma_and_zero_desaturates_to_gray() {
+    let mut renderer = gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer");
+
+    let mut render_sat = |saturation: f32| {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(
+            bounds(0.0, 0.0, 64.0, 96.0),
+            gpui::rgb(0xd07060).into(),
+        ));
+        scene.insert_primitive(quad(
+            bounds(64.0, 0.0, 64.0, 96.0),
+            gpui::rgb(0x6080c0).into(),
+        ));
+        let mut region = blur(bounds(16.0, 16.0, 96.0, 64.0), 4.0);
+        region.saturation = saturation;
+        scene.insert_primitive(region);
+        render(&mut renderer, &mut scene, 128, 96)
+    };
+
+    let base = render_sat(1.0);
+    let boosted = render_sat(1.8);
+    let desaturated = render_sat(0.0);
+
+    let base_warm = base.get_pixel(32, 48).0;
+    let boost_warm = boosted.get_pixel(32, 48).0;
+    let base_spread = base_warm[0] as i16 - base_warm[2] as i16;
+    let boost_spread = boost_warm[0] as i16 - boost_warm[2] as i16;
+    assert!(
+        boost_spread > base_spread + 20,
+        "saturation=1.8 should boost warm chroma spread: base={base_warm:?}, boosted={boost_warm:?}"
+    );
+
+    let base_cool = base.get_pixel(96, 48).0;
+    let boost_cool = boosted.get_pixel(96, 48).0;
+    assert!(
+        (boost_cool[2] as i16 - boost_cool[0] as i16)
+            > (base_cool[2] as i16 - base_cool[0] as i16) + 20,
+        "saturation=1.8 should boost cool chroma spread: base={base_cool:?}, boosted={boost_cool:?}"
+    );
+
+    let gray = desaturated.get_pixel(32, 48).0;
+    assert!(
+        gray[0].abs_diff(gray[1]) <= 2 && gray[1].abs_diff(gray[2]) <= 2,
+        "saturation=0.0 should produce neutral gray: {gray:?}"
+    );
+}

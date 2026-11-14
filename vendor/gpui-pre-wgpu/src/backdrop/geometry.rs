@@ -29,12 +29,17 @@ impl Geometry {
         let values = [
             sigma,
             blur.opacity,
+            blur.saturation,
             bounds.origin.x.0,
             bounds.origin.y.0,
             bounds.size.width.0,
             bounds.size.height.0,
         ];
-        if values.iter().any(|value| !value.is_finite()) || sigma <= 0.0 || blur.opacity <= 0.0 {
+        if values.iter().any(|value| !value.is_finite())
+            || sigma <= 0.0
+            || blur.opacity <= 0.0
+            || !(0.0..=4.0).contains(&blur.saturation)
+        {
             return None;
         }
         let viewport_bounds = Bounds::new(
@@ -96,7 +101,7 @@ impl Geometry {
                     corners.bottom_right.0,
                     corners.bottom_left.0,
                 ],
-                effect: [sigma, blur.opacity.clamp(0.0, 1.0), 0.0, 0.0],
+                effect: [sigma, blur.opacity.clamp(0.0, 1.0), 0.0, blur.saturation],
             },
             origin: [left, top],
             extent,

@@ -2,7 +2,11 @@ use gpui::{
     App, IntoElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, px,
     svg,
 };
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    sync::{Arc, LazyLock, RwLock},
+};
 
 macro_rules! lucide_catalog {
     ($($name:ident => $file:literal),+ $(,)?) => {
@@ -69,9 +73,36 @@ lucide_catalog! {
     LayoutGrid => "layout-grid",
 }
 
+type StaticSvgEntry = (Arc<[u8]>, SharedString);
+type StaticSvgMap = HashMap<(usize, usize), StaticSvgEntry>;
+
+fn cached_static_svg(bytes: &'static [u8]) -> StaticSvgEntry {
+    static CACHE: LazyLock<RwLock<StaticSvgMap>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+    let key = (bytes.as_ptr() as usize, bytes.len());
+    if let Some(found) = CACHE.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return found.clone();
+    }
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let cache_key = SharedString::from(format!(
+        "__static_svg__{:x}_{}_{:x}",
+        key.0,
+        key.1,
+        hasher.finish()
+    ));
+    let entry = (Arc::<[u8]>::from(bytes), cache_key);
+    CACHE
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key)
+        .or_insert_with(|| entry.clone())
+        .clone()
+}
+
 #[derive(Clone)]
 enum Source {
     Named(IconName),
+    Static(&'static [u8]),
     Data(Arc<[u8]>),
     Path(SharedString),
 }
@@ -86,6 +117,11 @@ pub struct Icon {
 impl Icon {
     pub fn new(name: IconName) -> Self {
         Self::from_source(Source::Named(name))
+    }
+
+    /// Zero-allocation cached static SVG bytes (`include_bytes!`).
+    pub fn from_static(bytes: &'static [u8]) -> Self {
+        Self::from_source(Source::Static(bytes))
     }
 
     /// Owned bytes for a custom monochrome SVG; clones share the source.
@@ -115,7 +151,14 @@ impl Styled for Icon {
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let mut element = match self.source {
-            Source::Named(name) => svg().data(name.svg()),
+            Source::Named(name) => {
+                let (data, cache_key) = cached_static_svg(name.svg());
+                svg().shared_data(data, cache_key)
+            }
+            Source::Static(bytes) => {
+                let (data, cache_key) = cached_static_svg(bytes);
+                svg().shared_data(data, cache_key)
+            }
             Source::Data(bytes) => svg().data(&bytes),
             Source::Path(path) => svg().path(path),
         }
@@ -125,5 +168,18 @@ impl RenderOnce for Icon {
         .text_color(window.text_style().color);
         element.style().refine(&self.style);
         element
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_svg_cache_reuses_arc_and_key_across_calls() {
+        let (a_data, a_key) = cached_static_svg(IconName::Search.svg());
+        let (b_data, b_key) = cached_static_svg(IconName::Search.svg());
+        assert!(Arc::ptr_eq(&a_data, &b_data));
+        assert_eq!(a_key, b_key);
     }
 }

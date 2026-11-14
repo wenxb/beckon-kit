@@ -101,7 +101,10 @@ fn path_contains(
         let mut hit = points
             .windows(2)
             .any(|seg| segment_distance(position, seg[0], seg[1]) <= tolerance);
-        if !hit && closed && let (Some(first), Some(last)) = (points.first(), points.last()) {
+        if !hit
+            && closed
+            && let (Some(first), Some(last)) = (points.first(), points.last())
+        {
             hit = segment_distance(position, *last, *first) <= tolerance;
         }
         if hit {

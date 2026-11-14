@@ -1830,6 +1830,20 @@ impl PlatformWindow for X11Window {
             .is_some_and(|renderer| renderer.supports_backdrop_blur())
     }
 
+    fn capture_scene_rgba(
+        &self,
+        scene: &Scene,
+    ) -> anyhow::Result<Option<(Size<DevicePixels>, Vec<u8>)>> {
+        let mut state = self.0.state.borrow_mut();
+        let Some(renderer) = &mut state.renderer else {
+            return Ok(None);
+        };
+        if renderer.device_lost() {
+            return Ok(None);
+        }
+        renderer.capture_scene_rgba(scene).map(Some)
+    }
+
     fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
         crate::fast::composition::x11::draw_composed(self, scene)
     }

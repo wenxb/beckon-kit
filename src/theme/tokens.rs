@@ -27,6 +27,8 @@ pub struct FrostedMaterial {
     pub blur_sigma: Pixels,
     /// Surface tint opacity in [0, 1]; independent of the surface color's alpha.
     pub tint_opacity: f32,
+    /// Chroma saturation multiplier in [0, 4]; `1.0` leaves chroma unchanged.
+    pub saturation: f32,
 }
 
 impl FrostedMaterial {
@@ -37,6 +39,7 @@ impl FrostedMaterial {
                 Appearance::Light => 0.95,
                 Appearance::Dark => 0.91,
             },
+            saturation: 1.8,
         }
     }
 
@@ -46,6 +49,8 @@ impl FrostedMaterial {
             && self.blur_sigma <= px(64.0)
             && self.tint_opacity.is_finite()
             && (0.0..=1.0).contains(&self.tint_opacity)
+            && self.saturation.is_finite()
+            && (0.0..=4.0).contains(&self.saturation)
     }
 }
 

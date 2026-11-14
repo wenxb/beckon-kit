@@ -202,11 +202,13 @@ impl Compiled {
                     let mapped: Vec<Point> =
                         points.iter().map(|pt| transform.map_point(*pt)).collect();
                     let stroke_width = stroke.map_or(0.0, |s| s.width * transform.scale);
-                    let fill_path = fill.filter(|_| *closed && mapped.len() >= 3).and_then(|color| {
-                        let mut builder = PathBuilder::fill();
-                        push_polyline(&mut builder, &mapped, true);
-                        builder.build().ok().map(|path| (path, color))
-                    });
+                    let fill_path =
+                        fill.filter(|_| *closed && mapped.len() >= 3)
+                            .and_then(|color| {
+                                let mut builder = PathBuilder::fill();
+                                push_polyline(&mut builder, &mapped, true);
+                                builder.build().ok().map(|path| (path, color))
+                            });
                     let stroke_path = stroke.and_then(|s| {
                         let mut builder = PathBuilder::stroke(px(stroke_width));
                         push_polyline(&mut builder, &mapped, *closed);

@@ -56,6 +56,88 @@ impl Theme {
         }
     }
 
+    pub(crate) fn fingerprint(&self) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        fn hash_hsla(h: &mut DefaultHasher, c: gpui::Hsla) {
+            c.h.to_bits().hash(h);
+            c.s.to_bits().hash(h);
+            c.l.to_bits().hash(h);
+            c.a.to_bits().hash(h);
+        }
+
+        let mut h = DefaultHasher::new();
+        match self.appearance {
+            tokens::Appearance::Light => 0u8.hash(&mut h),
+            tokens::Appearance::Dark => 1u8.hash(&mut h),
+        }
+        match self.density {
+            tokens::Density::Compact => 0u8.hash(&mut h),
+            tokens::Density::Comfortable => 1u8.hash(&mut h),
+        }
+        self.preferences.reduced_transparency.hash(&mut h);
+        self.preferences.increased_contrast.hash(&mut h);
+        f32::from(self.frosted.blur_sigma).to_bits().hash(&mut h);
+        self.frosted.tint_opacity.to_bits().hash(&mut h);
+        self.frosted.saturation.to_bits().hash(&mut h);
+
+        let c = &self.colors;
+        for color in [
+            c.canvas,
+            c.surface,
+            c.elevated,
+            c.text,
+            c.secondary,
+            c.disabled,
+            c.border,
+            c.window_border,
+            c.hover,
+            c.pressed,
+            c.primary,
+            c.on_primary,
+            c.primary_hover,
+            c.primary_pressed,
+            c.info,
+            c.on_info,
+            c.info_hover,
+            c.info_pressed,
+            c.selection,
+            c.danger,
+            c.on_danger,
+            c.success,
+            c.on_success,
+            c.warning,
+            c.focus,
+            c.shadow,
+            c.highlight,
+        ] {
+            hash_hsla(&mut h, color);
+        }
+
+        let m = &self.metrics;
+        for value in [
+            m.unit,
+            m.control_height,
+            m.control_padding,
+            m.control_radius,
+            m.surface_radius,
+            m.surface_padding,
+            m.focus_width,
+        ] {
+            value.to_bits().hash(&mut h);
+        }
+
+        let family: &str = self.typography.family.as_ref();
+        family.hash(&mut h);
+        self.typography.body.to_bits().hash(&mut h);
+        self.typography.caption.to_bits().hash(&mut h);
+        self.typography.title.to_bits().hash(&mut h);
+        self.typography.line_height.to_bits().hash(&mut h);
+        self.typography.control_weight.0.to_bits().hash(&mut h);
+        h.finish()
+    }
+
     /// Snapshot the environment while drawing, never inside event callbacks.
     pub fn current(cx: &App) -> Arc<Self> {
         cx.try_global::<Environment>()
@@ -107,16 +189,11 @@ pub(crate) fn ensure_environment(cx: &mut App) {
     }
 }
 
-fn with_theme<R>(theme: Arc<Theme>, cx: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
+pub(super) fn push_theme_scope(theme: Arc<Theme>, cx: &mut App) -> gpui::InheritedScopeGuard {
     ensure_environment(cx);
-    struct Restore(Rc<RefCell<Vec<Arc<Theme>>>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            self.0.borrow_mut().pop();
-        }
-    }
     let scopes = cx.global::<Environment>().scopes.clone();
     scopes.borrow_mut().push(theme);
-    let _restore = Restore(scopes);
-    f(cx)
+    gpui::InheritedScopeGuard::new(move || {
+        scopes.borrow_mut().pop();
+    })
 }

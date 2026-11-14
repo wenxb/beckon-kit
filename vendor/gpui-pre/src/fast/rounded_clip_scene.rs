@@ -13,23 +13,25 @@ use std::mem;
 use crate::fast::rounded_clip::{ClipOperation, Shape};
 use crate::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, ContentMask, LayerContent, LayerFrame, LayerKey,
-    PolychromeSprite, Rgba, Scene, TileId, scene::PaintOperation,
+    PolychromeSprite, Rgba, RoundedClipBoundary, Scene, TileId, scene::PaintOperation,
 };
 
 const CLIP_TEXTURE_BASE: u32 = 0xF100_0000;
 const GEOMETRY_KEY: LayerKey = LayerKey(u32::MAX);
 
 /// Materialize private paint scopes as existing, renderer-readable layer
-/// objects. Preserve the original operation stream for retained paint ranges.
-pub(crate) fn compile(scene: &mut Scene) {
-    if scene.fast_rounded_clip.scopes.is_empty()
-        || scene.fast_rounded_clip.compiled
-        || !scene.backdrop_blurs.is_empty()
-        || !scene.rounded_clips.is_empty()
-    {
+/// objects alongside any backdrop blurs or explicit `RoundedClip` boundaries.
+/// Preserves the original operation stream for retained paint ranges.
+pub(crate) fn compile_operations(
+    scene: &mut Scene,
+    resolved: Option<Vec<PaintOperation>>,
+    original: Vec<PaintOperation>,
+) {
+    if scene.fast_rounded_clip.scopes.is_empty() || scene.fast_rounded_clip.compiled {
+        scene.paint_operations = original;
         return;
     }
-    let operations = mem::take(&mut scene.paint_operations);
+    let operations = resolved.as_deref().unwrap_or(&original);
     let layers: Vec<LayerFrame> = scene
         .layers
         .frames
@@ -38,21 +40,31 @@ pub(crate) fn compile(scene: &mut Scene) {
         .cloned()
         .collect();
     let new_scene = || {
-        let mut scene = Scene::default();
-        scene.layers.frames = layers.clone();
-        scene
+        let mut frame_scene = Scene::default();
+        frame_scene.layers.frames = layers.clone();
+        frame_scene
     };
-    let mut stack = vec![new_scene()];
+    struct StackFrame {
+        scene: Scene,
+        clip_stack: Vec<RoundedClipBoundary>,
+    }
+    let mut stack = vec![StackFrame {
+        scene: new_scene(),
+        clip_stack: Vec::new(),
+    }];
     let mut shapes = Vec::new();
     let mut redundant = Vec::new();
-    for operation in &operations {
+    for operation in operations {
         match operation {
             PaintOperation::FastRoundedClip(ClipOperation::Begin(shape)) => {
                 let already_active = shapes.contains(shape);
                 redundant.push(already_active);
                 shapes.push(*shape);
                 if !already_active {
-                    stack.push(new_scene());
+                    stack.push(StackFrame {
+                        scene: new_scene(),
+                        clip_stack: Vec::new(),
+                    });
                 }
             }
             PaintOperation::FastRoundedClip(ClipOperation::End) => {
@@ -61,22 +73,28 @@ pub(crate) fn compile(scene: &mut Scene) {
                     continue;
                 }
                 let mut child = stack.pop().expect("rounded clip scene");
-                if child.is_empty() {
+                assert!(
+                    child.clip_stack.is_empty(),
+                    "balanced rounded clip inside fast rounded clip"
+                );
+                if child.scene.is_empty() {
                     continue;
                 }
-                child.layers.frames.push(geometry(shape));
-                child.finish();
-                let parent = stack.last_mut().expect("parent rounded clip scene");
+                child.scene.layers.frames.push(geometry(shape));
+                child.scene.backdrop_blurs.sort_by_key(|blur| blur.order);
+                crate::fast::scene::sort_in_drawing_order(&mut child.scene);
+                let has_barriers = child.scene.has_backdrop_effects();
+                let parent = &mut stack.last_mut().expect("parent rounded clip scene").scene;
                 let key = LayerKey(0x0100_0000 + parent.layers.frames.len() as u32);
                 parent.layers.frames.push(LayerFrame {
                     key,
                     generation: 0,
                     background: Rgba::default(),
                     tile_size: 0,
-                    content: LayerContent::from(child),
+                    content: LayerContent::from(child.scene),
                     dirty_tiles: Vec::new(),
                 });
-                parent.insert_primitive(PolychromeSprite {
+                let sprite = PolychromeSprite {
                     order: 0,
                     pad: 0,
                     grayscale: false.into(),
@@ -95,26 +113,51 @@ pub(crate) fn compile(scene: &mut Scene) {
                         padding: 0,
                         bounds: Default::default(),
                     },
-                });
+                };
+                if has_barriers {
+                    parent.insert_barrier_primitive(sprite);
+                } else {
+                    parent.insert_primitive(sprite);
+                }
             }
             PaintOperation::Primitive(primitive) => stack
                 .last_mut()
                 .unwrap()
+                .scene
                 .insert_primitive(primitive.clone()),
-            PaintOperation::StartLayer(bounds) => stack.last_mut().unwrap().push_layer(*bounds),
-            PaintOperation::EndLayer => stack.last_mut().unwrap().pop_layer(),
-            PaintOperation::StartRoundedClip(clip, scale) => {
-                stack.last_mut().unwrap().push_rounded_clip(clip, *scale)
+            PaintOperation::StartLayer(bounds) => {
+                stack.last_mut().unwrap().scene.push_layer(*bounds)
             }
-            PaintOperation::EndRoundedClip => stack.last_mut().unwrap().pop_rounded_clip(),
+            PaintOperation::EndLayer => stack.last_mut().unwrap().scene.pop_layer(),
+            PaintOperation::StartRoundedClip(clip, scale) => {
+                let top = stack.last_mut().unwrap();
+                let boundary = RoundedClipBoundary {
+                    order: 0,
+                    bounds: clip.bounds.scale(*scale),
+                    radii: clip.radii.scale(*scale),
+                    begin: true,
+                };
+                top.scene.insert_clip_boundary(boundary);
+                top.clip_stack.push(boundary);
+            }
+            PaintOperation::EndRoundedClip => {
+                let top = stack.last_mut().unwrap();
+                let boundary = top.clip_stack.pop().expect("balanced rounded clip");
+                top.scene.insert_clip_boundary(RoundedClipBoundary {
+                    begin: false,
+                    ..boundary
+                });
+            }
         }
     }
     assert!(
         shapes.is_empty() && stack.len() == 1,
         "balanced rounded clips"
     );
-    let mut compiled = stack.pop().unwrap();
-    compiled.paint_operations = operations;
+    let root = stack.pop().unwrap();
+    assert!(root.clip_stack.is_empty(), "balanced rounded clip");
+    let mut compiled = root.scene;
+    compiled.paint_operations = original;
     compiled.fast_rounded_clip = mem::take(&mut scene.fast_rounded_clip);
     compiled.fast_rounded_clip.compiled = true;
     compiled.sort_scratch = mem::take(&mut scene.sort_scratch);

@@ -61,6 +61,13 @@ impl Svg {
         self
     }
 
+    /// Set pre-shared SVG data and deterministic cache key without reallocating or hashing.
+    pub fn shared_data(mut self, data: Arc<[u8]>, cache_key: SharedString) -> Self {
+        self.data = Some(data);
+        self.data_path = Some(cache_key);
+        self
+    }
+
     /// Transform the SVG element with the given transformation.
     /// Note that this won't effect the hitbox or layout of the element, only the rendering.
     pub fn with_transformation(mut self, transformation: Transformation) -> Self {

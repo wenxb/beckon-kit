@@ -1,23 +1,43 @@
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Window,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InheritedScope,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Window,
 };
 use std::sync::Arc;
 
-use super::{Theme, with_theme};
+use super::{Theme, push_theme_scope};
 
 /// Transparent layout wrapper; siblings and other windows do not inherit it.
 pub struct ThemeScope {
     theme: Arc<Theme>,
+    scope: InheritedScope,
     child: AnyElement,
 }
 
 impl ThemeScope {
     pub fn new(theme: impl Into<Arc<Theme>>, child: impl IntoElement) -> Self {
+        let theme = theme.into();
+        let scope_theme = theme.clone();
+        let scope = InheritedScope::new(theme.fingerprint(), move |cx| {
+            push_theme_scope(scope_theme.clone(), cx)
+        });
         Self {
-            theme: theme.into(),
+            theme,
+            scope,
             child: child.into_any_element(),
         }
+    }
+
+    fn enter<R>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+        f: impl FnOnce(&mut AnyElement, &mut Window, &mut App) -> R,
+    ) -> R {
+        let text = self.theme.text_style();
+        let child = &mut self.child;
+        window.with_inherited_scope(self.scope.clone(), cx, |window, cx| {
+            window.with_text_style(Some(text), |window| f(child, window, cx))
+        })
     }
 }
 
@@ -48,9 +68,8 @@ impl Element for ThemeScope {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let text = self.theme.text_style();
-        let layout = with_theme(self.theme.clone(), cx, |cx| {
-            window.with_text_style(Some(text), |window| self.child.request_layout(window, cx))
+        let layout = self.enter(window, cx, |child, window, cx| {
+            child.request_layout(window, cx)
         });
         (layout, ())
     }
@@ -64,10 +83,7 @@ impl Element for ThemeScope {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let text = self.theme.text_style();
-        with_theme(self.theme.clone(), cx, |cx| {
-            window.with_text_style(Some(text), |window| self.child.prepaint(window, cx))
-        });
+        self.enter(window, cx, |child, window, cx| child.prepaint(window, cx));
     }
 
     fn paint(
@@ -80,9 +96,6 @@ impl Element for ThemeScope {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let text = self.theme.text_style();
-        with_theme(self.theme.clone(), cx, |cx| {
-            window.with_text_style(Some(text), |window| self.child.paint(window, cx))
-        });
+        self.enter(window, cx, |child, window, cx| child.paint(window, cx));
     }
 }

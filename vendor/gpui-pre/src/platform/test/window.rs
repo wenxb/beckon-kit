@@ -664,6 +664,22 @@ impl PlatformWindow for TestWindow {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    fn capture_scene_rgba(
+        &self,
+        scene: &Scene,
+    ) -> anyhow::Result<Option<(Size<DevicePixels>, Vec<u8>)>> {
+        if self.0.lock().renderer.is_none() {
+            return Ok(None);
+        }
+        let image = self.render_to_image(scene)?;
+        let size = Size {
+            width: DevicePixels(image.width() as i32),
+            height: DevicePixels(image.height() as i32),
+        };
+        Ok(Some((size, image.into_raw())))
+    }
+
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         Some(self)
     }

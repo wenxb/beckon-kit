@@ -76,6 +76,7 @@ pub(crate) struct Rebuild {
     /// and the keys of its nodes, are derived from.
     parent_layout_key: u64,
     text_style_stack: TextStyleStack,
+    inherited_scopes: SmallVec<[crate::InheritedScope; 2]>,
     element_offset: Point<Pixels>,
     rem_size: Pixels,
     /// The style it is laid out at, when it is a cached view.
@@ -111,6 +112,7 @@ impl Window {
             view: handle.0.clone()?,
             parent_layout_key: parent_layout_key?,
             text_style_stack: self.text_style_stack.clone(),
+            inherited_scopes: self.inherited_scopes.clone(),
             element_offset: self.element_offset(),
             rem_size: self.rem_size(),
             cached_style: cached_style.cloned(),
@@ -242,6 +244,7 @@ pub(crate) struct SplicedPrepaint {
 struct Inherited {
     element_id_stack: crate::window::ElementIdStack,
     text_style_stack: TextStyleStack,
+    active_scopes: crate::window::inherited_scope::ActiveInheritedScopes,
     content_mask_stack: Vec<ContentMask<Pixels>>,
     element_offset_stack: Vec<Point<Pixels>>,
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
@@ -257,7 +260,9 @@ impl Window {
         rebuild: &Rebuild,
         content_mask: ContentMask<Pixels>,
         opacity: f32,
+        cx: &mut App,
     ) -> Inherited {
+        let active_scopes = self.enter_inherited_scopes(&rebuild.inherited_scopes, cx);
         let parent_ids = &id.ids[..id.ids.len() - 1];
         Inherited {
             element_id_stack: mem::replace(&mut self.element_id_stack, {
@@ -271,6 +276,7 @@ impl Window {
                 &mut self.text_style_stack,
                 rebuild.text_style_stack.clone(),
             ),
+            active_scopes,
             content_mask_stack: mem::replace(&mut self.content_mask_stack, vec![content_mask]),
             element_offset_stack: mem::replace(
                 &mut self.element_offset_stack,
@@ -291,6 +297,7 @@ impl Window {
         self.element_offset_stack = inherited.element_offset_stack;
         self.rem_size_override_stack = inherited.rem_size_override_stack;
         self.element_opacity = inherited.element_opacity;
+        self.leave_inherited_scopes(inherited.active_scopes);
     }
 
     /// Lays out the view `id`, dirty only because views nested in it are, as
@@ -318,6 +325,7 @@ impl Window {
         let layout = record.layout.as_ref()?;
         if layout.rem_size != self.rem_size()
             || layout.text_style != self.text_style()
+            || !self.inherited_scopes_match(&layout.inherited_scope_ids)
             || cx.dependencies_changed(&record.own_dependencies, self.inside_notified_view())
             || crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
             || !self.hovers_unchanged(&record.own_hovers)
@@ -458,6 +466,7 @@ impl Window {
                         text_style: previous_layout.text_style.clone(),
                         rem_size: previous_layout.rem_size,
                         parent_layout_key: previous_layout.parent_layout_key,
+                        inherited_scope_ids: previous_layout.inherited_scope_ids.clone(),
                     })
                 }
             });
@@ -500,7 +509,8 @@ impl Window {
         let recording = self.record_claimed_layout_keys();
         let element_states_start = self.next_frame.accessed_element_states.len();
         let dependency_recording = cx.begin_recording_dependencies();
-        let inherited = self.enter_gap(&global_id, &rebuild, context.content_mask, context.opacity);
+        let inherited =
+            self.enter_gap(&global_id, &rebuild, context.content_mask, context.opacity, cx);
         let mut view = ViewElement::new(rebuild.view.clone()).rebuildable(rebuild.view.clone());
         view.cached_style = rebuild.cached_style.clone();
         // What its element's request for layout does, inside the view around
@@ -678,8 +688,13 @@ impl Window {
             let copied_node = parent
                 .and_then(|parent| dispatch.copied(parent))
                 .filter(|&node| self.next_frame.dispatch_tree.active_node_id() == Some(node));
-            let inherited =
-                self.enter_gap(&gap_id, &rebuild, context.content_mask, context.opacity);
+            let inherited = self.enter_gap(
+                &gap_id,
+                &rebuild,
+                context.content_mask,
+                context.opacity,
+                cx,
+            );
             // What its element's prepaint does, inside the view around it.
             let bounds = self.layout_bounds(gap.layout_id);
             self.element_id_stack.push(gap.element_id());
@@ -802,6 +817,7 @@ impl Window {
                 parent_node: dispatch.refresh(deferred_draw.parent_node),
                 element_id_stack: deferred_draw.element_id_stack.clone(),
                 text_style_stack: deferred_draw.text_style_stack.clone(),
+                inherited_scopes: deferred_draw.inherited_scopes.clone(),
                 content_mask: deferred_draw.content_mask,
                 rounded_clips: deferred_draw.rounded_clips.clone(),
                 rem_size: deferred_draw.rem_size,
@@ -879,8 +895,13 @@ impl Window {
 
             segments.push((cursor.clone(), self.paint_index()));
             self.reuse_paint(cursor.clone()..gap_range.start.clone());
-            let inherited =
-                self.enter_gap(&gap_id, &rebuild, context.content_mask, context.opacity);
+            let inherited = self.enter_gap(
+                &gap_id,
+                &rebuild,
+                context.content_mask,
+                context.opacity,
+                cx,
+            );
             // What its element's paint does, inside the view around it.
             let element_id = gap.element_id();
             if let Some((node, prepaint)) = gap.prepainted.as_mut() {

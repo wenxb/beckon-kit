@@ -1641,7 +1641,8 @@ fn drawn_alike(a: &Row, b: &Row) -> bool {
                 }
                 PaintOperation::StartRoundedClip(clip, scale) => {
                     let mut clip = clip.clone();
-                    clip.bounds.origin = clip.bounds.origin + Point::new(crate::Pixels(to_row.x.0), crate::Pixels(to_row.y.0));
+                    clip.bounds.origin = clip.bounds.origin
+                        + Point::new(crate::Pixels(to_row.x.0), crate::Pixels(to_row.y.0));
                     PaintOperation::StartRoundedClip(clip, *scale)
                 }
                 PaintOperation::EndRoundedClip => PaintOperation::EndRoundedClip,
@@ -2851,7 +2852,8 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 PaintOperation::EndLayer => {}
                 PaintOperation::FastRoundedClip(clip) => *clip = clip.translated(to_content),
                 PaintOperation::StartRoundedClip(clip, _) => {
-                    clip.bounds.origin = clip.bounds.origin + Point::new(crate::Pixels(to_content.x.0), crate::Pixels(to_content.y.0));
+                    clip.bounds.origin = clip.bounds.origin
+                        + Point::new(crate::Pixels(to_content.x.0), crate::Pixels(to_content.y.0));
                 }
                 PaintOperation::EndRoundedClip => {}
             }
@@ -3059,6 +3061,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         dependencies,
         views,
         has_paths: false,
+        has_barriers: false,
         overlay: Rc::from([]),
         view_layouts: Rc::default(),
         a11y: None,

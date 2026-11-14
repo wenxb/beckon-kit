@@ -6,7 +6,7 @@ struct Params {
     bounds: vec4<f32>,
     clip: vec4<f32>,
     corners: vec4<f32>,
-    effect: vec4<f32>, // sigma, opacity, sRGB target, unused
+    effect: vec4<f32>, // sigma, opacity, sRGB target, saturation
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -113,15 +113,21 @@ fn fs_composite(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
     if (any(position.xy < params.clip.xy) || any(position.xy >= params.clip.zw)) {
         discard;
     }
-    let amount = coverage(position.xy) * params.effect.y;
+    let amount = coverage(position.xy) * fast_clip_coverage(position.xy) * params.effect.y;
     if (amount == 0.0) {
         discard;
     }
     let original = textureLoad(snapshot, vec2<i32>(position.xy - params.origin), 0);
     var blurred = filtered(position.xy);
+    var straight = blurred.rgb / max(blurred.a, 0.00001);
+    if (params.effect.w != 1.0) {
+        let luma = dot(straight, vec3<f32>(0.2126, 0.7152, 0.0722));
+        straight = clamp(mix(vec3<f32>(luma), straight, params.effect.w), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
     if (params.effect.z == 0.0) {
-        let straight = blurred.rgb / max(blurred.a, 0.00001);
         blurred = vec4<f32>(to_srgb(straight) * blurred.a, blurred.a);
+    } else if (params.effect.w != 1.0) {
+        blurred = vec4<f32>(straight * blurred.a, blurred.a);
     }
     return mix(original, blurred, amount);
 }

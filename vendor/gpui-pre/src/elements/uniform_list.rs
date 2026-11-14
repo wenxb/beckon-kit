@@ -273,7 +273,8 @@ impl Element for UniformList {
     }
 
     fn a11y_role(&self) -> Option<crate::accesskit::Role> {
-        self.interactivity.override_role
+        self.interactivity
+            .override_role
             .filter(|role| *role != crate::accesskit::Role::GenericContainer)
     }
 

@@ -1034,7 +1034,13 @@ pub(crate) fn draw_scene(
                 if let (Some(size), Some(backdrop)) = (draw.backdrop_size, target.backdrop) {
                     drop(pass);
                     for blur in &scene.backdrop_blurs[range] {
-                        backdrop.encode(target.device, encoder, blur, size);
+                        backdrop.encode(
+                            target.device,
+                            encoder,
+                            blur,
+                            size,
+                            (clip_binding, clip_offset),
+                        );
                     }
                     pass = begin_main_pass(encoder, draw.view, "main_pass_after_backdrop", None);
                     bound.forget();

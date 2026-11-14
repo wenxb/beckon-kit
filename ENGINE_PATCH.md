@@ -44,6 +44,9 @@ Bezel 仅参考公开材质行为文档；`beckon-kit` 的组件、状态和新�
 - test-support 为带稳定 id 的 div 记录完成帧布局与可访问性事实，缓存 paint replay
   同步重放记录；宿主测试不再依赖旧组件库的观测层。普通构建不保存这些测试记录。
 - 宿主通过 kit 的 `gpui` 重导出和模块内同名别名使用宏；无需修改宏包或新增引擎身份。
+- `PlatformWindow::capture_scene_rgba` / `Window::capture_rendered_rgba` 与 WGPU
+  `wgpu_renderer/snapshot.rs` 提供按需单次离屏 RGBA8 回读，供 `window::capture_region_image`
+  生成离散动作缩略图；不新增常驻纹理，也不在常规帧内执行。
 
 尚未经过真实 macOS / Windows 设备验收；补丁不把默认 Server decoration 当成系统
 圆角半径证据，不承诺任意原生阴影参数。
@@ -76,7 +79,7 @@ WGPU / Metal / DirectX 描边内缘先将覆盖率乘到描边 alpha，再做 so
 
 - 普通根 package 的 `Cargo.toml` 与八个 vendor 包的相对 path 依赖是接线点；库内和消费者均无 `[patch.crates-io]`，不修改 Cargo registry 缓存。
 - `scene/`、`window/backdrop.rs`、`app/test_context/backdrop.rs`、WGPU 的 `backdrop/`
-  以及 `wgpu_renderer/frame.rs` / `headless.rs` 为拆分后的聚焦模块，均不超过 600 行。
+  以及 `wgpu_renderer/frame.rs` / `headless.rs` / `snapshot.rs` 为拆分后的聚焦模块，均不超过 600 行。
 - 上游遗留大文件仍保持上游主体；不为行数口号重构无关平台代码。
 - 普通场景不建模糊 pipeline/纹理，仍走直接渲染。模糊资源只在需要时创建并复用。
 - 基本 GPU 测试不依赖资产。因为没有 vendored 图片/字体，完整上游 examples/test

@@ -98,10 +98,11 @@ impl BackdropRenderer {
         size: Size<DevicePixels>,
         blurs: &[BackdropBlur],
         clips: &[gpui::RoundedClipBoundary],
+        fast_clip_layout: &wgpu::BindGroupLayout,
     ) {
         // Windows with no glass keep the original renderer's startup cost.
         self.pipelines
-            .get_or_insert_with(|| pipelines::new(device, self.format));
+            .get_or_insert_with(|| pipelines::new(device, self.format, fast_clip_layout));
         let extent = [size.width.0 as u32, size.height.0 as u32];
         let same_size = self.scene.as_ref().is_some_and(|target| {
             target.texture.width() == extent[0] && target.texture.height() == extent[1]
@@ -169,6 +170,7 @@ impl BackdropRenderer {
         encoder: &mut wgpu::CommandEncoder,
         blur: &BackdropBlur,
         size: Size<DevicePixels>,
+        fast_clip: (&wgpu::BindGroup, u32),
     ) {
         let Some(mut geometry) = Geometry::new(blur, size) else {
             return;
@@ -263,6 +265,7 @@ impl BackdropRenderer {
         pass.set_scissor_rect(x, y, width, height);
         pass.set_pipeline(&pipelines.composite);
         pass.set_bind_group(0, &bindings, &[]);
+        pass.set_bind_group(1, fast_clip.0, &[fast_clip.1]);
         pass.draw(0..3, 0..1);
     }
 

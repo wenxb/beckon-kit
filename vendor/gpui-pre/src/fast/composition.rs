@@ -473,7 +473,8 @@ impl Scene {
     /// so `len() == 0` is not equivalent to having no visible primitives.
     /// Transparent input regions are prepared separately from this scene.
     pub fn is_empty(&self) -> bool {
-        self.shadows.is_empty()
+        self.backdrop_blurs.is_empty()
+            && self.shadows.is_empty()
             && self.quads.is_empty()
             && self.paths.is_empty()
             && self.underlines.is_empty()

@@ -250,6 +250,34 @@ impl Gallery {
                             .child(Badge::new("就绪").status(Status::Success))
                             .child(Badge::new("待处理").status(Status::Warning))
                             .child(Badge::new("失败").status(Status::Danger)),
+                    )
+                    .child(
+                        Popover::new("gallery-popover", self.popover_open)
+                            .label("快捷菜单浮层")
+                            .trigger(
+                                Button::new("gallery-popover-trigger", "锚定浮层")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_click(cx.listener(|gallery, _, _, cx| {
+                                        gallery.popover_open = !gallery.popover_open;
+                                        gallery.last_event = if gallery.popover_open {
+                                            "已展开锚定浮层".into()
+                                        } else {
+                                            "已收起锚定浮层".into()
+                                        };
+                                        cx.notify();
+                                    })),
+                            )
+                            .on_close(cx.listener(|gallery, _, _, cx| {
+                                gallery.popover_open = false;
+                                gallery.last_event = "已关闭锚定浮层".into();
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.colors.secondary)
+                                    .child("支持 Escape 与点击外部关闭并恢复焦点。"),
+                            ),
                     ),
             )
     }

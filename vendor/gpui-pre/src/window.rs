@@ -66,10 +66,12 @@ use uuid::Uuid;
 
 pub(crate) mod a11y;
 mod backdrop;
+pub(crate) mod inherited_scope;
 mod prompts;
 mod rounded_clip;
 
 pub use a11y::A11ySubtreeBuilder;
+pub use inherited_scope::{InheritedScope, InheritedScopeGuard};
 
 use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
@@ -976,6 +978,7 @@ pub(crate) struct TooltipBounds {
 pub(crate) struct TooltipRequest {
     id: TooltipId,
     tooltip: AnyTooltip,
+    inherited_scopes: SmallVec<[InheritedScope; 2]>,
 }
 
 /// The ids of the elements being drawn, root first, with the hash of every
@@ -1032,6 +1035,7 @@ pub(crate) struct DeferredDraw {
     pub(crate) parent_node: DispatchNodeId,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: crate::fast::text_style::TextStyleStack,
+    pub(crate) inherited_scopes: SmallVec<[InheritedScope; 2]>,
     pub(crate) content_mask: Option<ContentMask<Pixels>>,
     pub(crate) rounded_clips: Vec<crate::RoundedClip>,
     pub(crate) rem_size: Pixels,
@@ -1273,6 +1277,7 @@ pub struct Window {
     pub(crate) global_ids: crate::fast::global_id::GlobalIdCache,
     pub(crate) retained_state: crate::fast::retained::RetainedState,
     pub(crate) text_style_stack: crate::fast::text_style::TextStyleStack,
+    pub(crate) inherited_scopes: SmallVec<[InheritedScope; 2]>,
     pub(crate) fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache,
     pub(crate) fast_layers: crate::fast::layers::WindowLayers,
     pub(crate) fast_composition: crate::fast::composition::WindowCompositionHandle,
@@ -2185,6 +2190,7 @@ impl Window {
             global_ids: crate::fast::global_id::GlobalIdCache::default(),
             retained_state: crate::fast::retained::RetainedState::new(cx),
             text_style_stack: crate::fast::text_style::TextStyleStack::default(),
+            inherited_scopes: SmallVec::new(),
             fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache::default(),
             fast_layers: crate::fast::layers::WindowLayers::default(),
             fast_composition: crate::fast::composition::WindowCompositionHandle::default(),
@@ -2911,6 +2917,13 @@ impl Window {
         self.platform_window.bounds()
     }
 
+    /// Captures the most recently rendered frame's scene as tightly-packed RGBA8 pixels,
+    /// returning `Ok(None)` when the platform window has no offscreen GPU capture backend.
+    pub fn capture_rendered_rgba(&self) -> anyhow::Result<Option<(Size<DevicePixels>, Vec<u8>)>> {
+        self.platform_window
+            .capture_scene_rgba(&self.rendered_frame.scene)
+    }
+
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
     /// This does not present the frame to screen - useful for visual testing where we want
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
@@ -2926,13 +2939,13 @@ impl Window {
     /// whose bounds don't intersect their content mask are culled at paint time and won't appear.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_quads(&self) -> Vec<Quad> {
-        self.rendered_frame.scene.quads.clone()
+        self.rendered_frame.scene.test_painted_primitives().0
     }
 
     /// Returns the underlines in the most recently rendered frame's scene.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_underlines(&self) -> Vec<Underline> {
-        self.rendered_frame.scene.underlines.clone()
+        self.rendered_frame.scene.test_painted_primitives().1
     }
 
     /// Set the content size of the window.
@@ -3108,28 +3121,42 @@ impl Window {
     pub fn set_native_caption_buttons_visible(&self, visible: bool) -> bool {
         #[cfg(target_os = "macos")]
         {
+            use objc2::{
+                msg_send,
+                runtime::{AnyObject, Bool},
+            };
             use raw_window_handle::RawWindowHandle;
-            use objc2::{msg_send, runtime::{AnyObject, Bool}};
-            let Ok(handle) = self.window_handle() else { return false; };
-            let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return false; };
+            let Ok(handle) = self.window_handle() else {
+                return false;
+            };
+            let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+                return false;
+            };
             // AppKit window/view access is confined to GPUI's main-thread Window API.
             unsafe {
                 let view = handle.ns_view.as_ptr().cast::<AnyObject>();
                 let window: *mut AnyObject = msg_send![view, window];
-                if window.is_null() { return false; }
+                if window.is_null() {
+                    return false;
+                }
                 for kind in [0usize, 1, 2] {
                     let button: *mut AnyObject = msg_send![window, standardWindowButton: kind];
                     if !button.is_null() {
                         let _: () = msg_send![button, setHidden: Bool::new(!visible)];
                         let hidden: Bool = msg_send![button, isHidden];
-                        if hidden.as_bool() == visible { return false; }
+                        if hidden.as_bool() == visible {
+                            return false;
+                        }
                     }
                 }
             }
             true
         }
         #[cfg(not(target_os = "macos"))]
-        { let _ = visible; true }
+        {
+            let _ = visible;
+            true
+        }
     }
 
     /// Sets the application identifier.
@@ -3851,8 +3878,10 @@ impl Window {
             prompt_element.paint(self, cx);
         } else if let Some(mut drag_element) = active_drag_element {
             drag_element.paint(self, cx);
-        } else if let Some(mut tooltip_element) = tooltip_element {
-            tooltip_element.paint(self, cx);
+        } else if let Some((mut tooltip_element, tooltip_scopes)) = tooltip_element {
+            self.with_inherited_scopes(&tooltip_scopes, cx, |window, cx| {
+                tooltip_element.paint(window, cx);
+            });
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3895,7 +3924,7 @@ impl Window {
         }
     }
 
-    fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+    fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<(AnyElement, SmallVec<[InheritedScope; 2]>)> {
         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
             let Some(Some(tooltip_request)) = self
@@ -3907,59 +3936,75 @@ impl Window {
                 log::error!("Unexpectedly absent TooltipRequest");
                 continue;
             };
-            let mut element = tooltip_request.tooltip.view.clone().into_any_element();
+            let scopes = tooltip_request.inherited_scopes.clone();
             let mouse_position = tooltip_request.tooltip.mouse_position;
-            let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
+            let (element, prepainted_bounds) =
+                self.with_inherited_scopes(&scopes, cx, |window, cx| {
+                    let mut element = tooltip_request.tooltip.view.clone().into_any_element();
+                    let tooltip_size =
+                        element.layout_as_root(AvailableSpace::min_size(), window, cx);
 
-            let mut tooltip_bounds =
-                Bounds::new(mouse_position + point(px(1.), px(1.)), tooltip_size);
-            let window_bounds = Bounds {
-                origin: Point::default(),
-                size: self.viewport_size(),
-            };
+                    let mut tooltip_bounds =
+                        Bounds::new(mouse_position + point(px(1.), px(1.)), tooltip_size);
+                    let window_bounds = Bounds {
+                        origin: Point::default(),
+                        size: window.viewport_size(),
+                    };
 
-            if tooltip_bounds.right() > window_bounds.right() {
-                let new_x = mouse_position.x - tooltip_bounds.size.width - px(1.);
-                if new_x >= Pixels::ZERO {
-                    tooltip_bounds.origin.x = new_x;
-                } else {
-                    tooltip_bounds.origin.x = cmp::max(
-                        Pixels::ZERO,
-                        tooltip_bounds.origin.x - tooltip_bounds.right() - window_bounds.right(),
+                    if tooltip_bounds.right() > window_bounds.right() {
+                        let new_x = mouse_position.x - tooltip_bounds.size.width - px(1.);
+                        if new_x >= Pixels::ZERO {
+                            tooltip_bounds.origin.x = new_x;
+                        } else {
+                            tooltip_bounds.origin.x = cmp::max(
+                                Pixels::ZERO,
+                                tooltip_bounds.origin.x
+                                    - tooltip_bounds.right()
+                                    - window_bounds.right(),
+                            );
+                        }
+                    }
+
+                    if tooltip_bounds.bottom() > window_bounds.bottom() {
+                        let new_y = mouse_position.y - tooltip_bounds.size.height - px(1.);
+                        if new_y >= Pixels::ZERO {
+                            tooltip_bounds.origin.y = new_y;
+                        } else {
+                            tooltip_bounds.origin.y = cmp::max(
+                                Pixels::ZERO,
+                                tooltip_bounds.origin.y
+                                    - tooltip_bounds.bottom()
+                                    - window_bounds.bottom(),
+                            );
+                        }
+                    }
+
+                    // It's possible for an element to have an active tooltip while not being painted (e.g.
+                    // via the `visible_on_hover` method). Since mouse listeners are not active in this
+                    // case, instead update the tooltip's visibility here.
+                    let is_visible = (tooltip_request.tooltip.check_visible_and_update)(
+                        tooltip_bounds,
+                        window,
+                        cx,
                     );
-                }
-            }
+                    if !is_visible {
+                        return (element, None);
+                    }
 
-            if tooltip_bounds.bottom() > window_bounds.bottom() {
-                let new_y = mouse_position.y - tooltip_bounds.size.height - px(1.);
-                if new_y >= Pixels::ZERO {
-                    tooltip_bounds.origin.y = new_y;
-                } else {
-                    tooltip_bounds.origin.y = cmp::max(
-                        Pixels::ZERO,
-                        tooltip_bounds.origin.y - tooltip_bounds.bottom() - window_bounds.bottom(),
-                    );
-                }
-            }
-
-            // It's possible for an element to have an active tooltip while not being painted (e.g.
-            // via the `visible_on_hover` method). Since mouse listeners are not active in this
-            // case, instead update the tooltip's visibility here.
-            let is_visible =
-                (tooltip_request.tooltip.check_visible_and_update)(tooltip_bounds, self, cx);
-            if !is_visible {
+                    window.with_absolute_element_offset(tooltip_bounds.origin, |window| {
+                        element.prepaint(window, cx)
+                    });
+                    (element, Some(tooltip_bounds))
+                });
+            let Some(tooltip_bounds) = prepainted_bounds else {
                 continue;
-            }
-
-            self.with_absolute_element_offset(tooltip_bounds.origin, |window| {
-                element.prepaint(window, cx)
-            });
+            };
 
             self.tooltip_bounds = Some(TooltipBounds {
                 id: tooltip_request.id,
                 bounds: tooltip_bounds,
             });
-            return Some(element);
+            return Some((element, scopes));
         }
         None
     }
@@ -3993,7 +4038,15 @@ impl Window {
             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
 
             for deferred_draw_ix in traversal_order {
-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
+                let (
+                    element,
+                    parent_node,
+                    current_view,
+                    rem_size,
+                    absolute_offset,
+                    prepaint_range,
+                    inherited_scopes,
+                ) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
@@ -4006,6 +4059,7 @@ impl Window {
                         deferred_draw.rem_size,
                         deferred_draw.absolute_offset,
                         deferred_draw.prepaint_range.clone(),
+                        deferred_draw.inherited_scopes.clone(),
                     )
                 };
                 self.next_frame.dispatch_tree.set_active_node(parent_node);
@@ -4015,20 +4069,30 @@ impl Window {
                     .rounded_clips
                     .clone();
                 self.rounded_clip_stack = clips;
-                if let Some(mut element) = element {
-                    let recording =
-                        crate::fast::retained::begin_deferred_prepaint(self, deferred_draw_ix, cx);
-                    self.with_rendered_view(current_view, |window| {
-                        window.with_rem_size(Some(rem_size), |window| {
-                            window.with_absolute_element_offset(absolute_offset, |window| {
-                                element.prepaint(window, cx);
+                let returned_element =
+                    self.with_inherited_scopes(&inherited_scopes, cx, |window, cx| {
+                        if let Some(mut element) = element {
+                            let recording = crate::fast::retained::begin_deferred_prepaint(
+                                window,
+                                deferred_draw_ix,
+                                cx,
+                            );
+                            window.with_rendered_view(current_view, |window| {
+                                window.with_rem_size(Some(rem_size), |window| {
+                                    window.with_absolute_element_offset(absolute_offset, |window| {
+                                        element.prepaint(window, cx);
+                                    });
+                                });
                             });
-                        });
+                            crate::fast::retained::finish_deferred(window, recording, cx);
+                            Some(element)
+                        } else {
+                            window.reuse_prepaint(prepaint_range);
+                            None
+                        }
                     });
-                    crate::fast::retained::finish_deferred(self, recording, cx);
+                if let Some(element) = returned_element {
                     self.next_frame.deferred_draws[deferred_draw_ix].element = Some(element);
-                } else {
-                    self.reuse_prepaint(prepaint_range);
                 }
                 self.rounded_clip_stack.clear();
                 let prepaint_end = self.prepaint_index();
@@ -4063,26 +4127,33 @@ impl Window {
 
             let content_mask = deferred_draw.content_mask;
             let clips = deferred_draw.rounded_clips.clone();
-            deferred_draw.paint_range = self.with_rounded_clip_stack(&clips, |window| {
-                // Cache only the payload, never its inherited wrapper (which is re-applied).
-                let paint_start = window.paint_index();
-                if let Some(element) = deferred_draw.element.as_mut() {
-                    let enclosing = &deferred_draw.enclosing_retained;
-                    let recording =
-                        crate::fast::retained::begin_deferred_paint(window, enclosing, cx);
-                    window.with_rendered_view(deferred_draw.current_view, |window| {
-                        window.with_content_mask(content_mask, |window| {
-                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                element.paint(window, cx);
+            let deferred_scopes = deferred_draw.inherited_scopes.clone();
+            deferred_draw.paint_range =
+                self.with_inherited_scopes(&deferred_scopes, cx, |window, cx| {
+                    window.with_rounded_clip_stack(&clips, |window| {
+                        // Cache only the payload, never its inherited wrapper (which is re-applied).
+                        let paint_start = window.paint_index();
+                        if let Some(element) = deferred_draw.element.as_mut() {
+                            let enclosing = &deferred_draw.enclosing_retained;
+                            let recording =
+                                crate::fast::retained::begin_deferred_paint(window, enclosing, cx);
+                            window.with_rendered_view(deferred_draw.current_view, |window| {
+                                window.with_content_mask(content_mask, |window| {
+                                    window.with_rem_size(
+                                        Some(deferred_draw.rem_size),
+                                        |window| {
+                                            element.paint(window, cx);
+                                        },
+                                    );
+                                })
                             });
-                        })
-                    });
-                    crate::fast::retained::finish_deferred(window, recording, cx);
-                } else {
-                    window.reuse_paint(deferred_draw.paint_range.clone());
-                }
-                paint_start..window.paint_index()
-            });
+                            crate::fast::retained::finish_deferred(window, recording, cx);
+                        } else {
+                            window.reuse_paint(deferred_draw.paint_range.clone());
+                        }
+                        paint_start..window.paint_index()
+                    })
+                });
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
@@ -4148,6 +4219,7 @@ impl Window {
                     parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
                     element_id_stack: deferred_draw.element_id_stack.clone(),
                     text_style_stack: deferred_draw.text_style_stack.clone(),
+                    inherited_scopes: deferred_draw.inherited_scopes.clone(),
                     content_mask: deferred_draw.content_mask,
                     rounded_clips: deferred_draw.rounded_clips.clone(),
                     rem_size: deferred_draw.rem_size,
@@ -4181,7 +4253,8 @@ impl Window {
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
         #[cfg(any(test, feature = "test-support"))]
         self.next_frame.element_snapshots.extend_from_slice(
-            &self.rendered_frame.element_snapshots[range.start.element_snapshots_index..range.end.element_snapshots_index],
+            &self.rendered_frame.element_snapshots
+                [range.start.element_snapshots_index..range.end.element_snapshots_index],
         );
         crate::fast::retained::reuse_paint_records(self, &range);
         crate::fast::composition::reuse_starts(self, &range);
@@ -4277,7 +4350,11 @@ impl Window {
         let id = TooltipId(post_inc(&mut self.next_tooltip_id.0));
         self.next_frame
             .tooltip_requests
-            .push(Some(TooltipRequest { id, tooltip }));
+            .push(Some(TooltipRequest {
+                id,
+                tooltip,
+                inherited_scopes: self.inherited_scopes.clone(),
+            }));
         id
     }
 
@@ -4641,6 +4718,7 @@ impl Window {
             parent_node,
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
+            inherited_scopes: self.inherited_scopes.clone(),
             rounded_clips: self.rounded_clip_stack.clone(),
             content_mask,
             rem_size: self.rem_size(),

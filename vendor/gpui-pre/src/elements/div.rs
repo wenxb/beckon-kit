@@ -2562,16 +2562,27 @@ impl Interactivity {
 
                 #[cfg(any(test, feature = "test-support"))]
                 if let Some(id) = global_id {
-                    let mut node = accesskit::Node::new(self.override_role.unwrap_or(accesskit::Role::GenericContainer));
+                    let mut node = accesskit::Node::new(
+                        self.override_role
+                            .unwrap_or(accesskit::Role::GenericContainer),
+                    );
                     self.write_a11y_info(&mut node);
-                    window.next_frame.element_snapshots.push(crate::test::observation::ElementSnapshot {
-                        path: id.iter().cloned().collect(),
-                        bounds,
-                        visible: style.visibility != Visibility::Hidden && bounds.intersect(&window.content_mask().bounds).size.width > px(0.0)
-                            && bounds.intersect(&window.content_mask().bounds).size.height > px(0.0),
-                        focused: self.tracked_focus_handle.as_ref().map(|focus| focus.contains_focused(window, cx)),
-                        node,
-                    });
+                    window.next_frame.element_snapshots.push(
+                        crate::test::observation::ElementSnapshot {
+                            path: id.iter().cloned().collect(),
+                            bounds,
+                            visible: style.visibility != Visibility::Hidden
+                                && bounds.intersect(&window.content_mask().bounds).size.width
+                                    > px(0.0)
+                                && bounds.intersect(&window.content_mask().bounds).size.height
+                                    > px(0.0),
+                            focused: self
+                                .tracked_focus_handle
+                                .as_ref()
+                                .map(|focus| focus.contains_focused(window, cx)),
+                            node,
+                        },
+                    );
                 }
                 self.paint_hover_group_handler(window, cx);
 

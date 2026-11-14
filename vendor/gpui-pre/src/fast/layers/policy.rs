@@ -416,6 +416,7 @@ pub(crate) fn note_work(window: &mut Window, id: &GlobalElementId, work: f32) {
 
 /// Whether the content `record` holds can ever be composited from a layer:
 /// its overlay can be drawn over its tiles (see [`LayerRecord::has_paths`]),
+/// it carries no frame-target barriers ([`LayerRecord::has_barriers`]),
 /// and the tiles covering its viewport fit the budget.
 /// A layer whose content does not is demoted.
 fn fits(window: &Window, record: &LayerRecord) -> bool {
@@ -425,6 +426,7 @@ fn fits(window: &Window, record: &LayerRecord) -> bool {
     let viewport = record.viewport.size;
     let tile_bytes = TILE_SIZE * TILE_SIZE * 4;
     !record.has_paths
+        && !record.has_barriers
         && tiles(viewport.width) * tiles(viewport.height) * tile_bytes <= TILE_BUDGET_BYTES
 }
 

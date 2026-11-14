@@ -511,7 +511,7 @@ where
             .max()
             .unwrap_or(0)
             + 1)
-            .max(minimum);
+        .max(minimum);
         match previous {
             Some((previous_bounds, previous_ordering)) => {
                 if previous_bounds != bounds {

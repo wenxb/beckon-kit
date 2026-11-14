@@ -153,6 +153,7 @@ pub(crate) struct RetainedLayout {
     /// The layout key of the element the view hangs off, which keys the
     /// view's own node, when it was laid out in the request-layout walk.
     pub(crate) parent_layout_key: Option<u64>,
+    pub(crate) inherited_scope_ids: SmallVec<[u64; 2]>,
 }
 
 /// A layout request being recorded as a [`RetainedLayout`].
@@ -164,6 +165,7 @@ pub(crate) struct RetainedLayoutRecording {
     text_style: TextStyle,
     rem_size: Pixels,
     parent_layout_key: Option<u64>,
+    inherited_scope_ids: SmallVec<[u64; 2]>,
     /// What the view read while its `render` ran. See
     /// [`RetainedLayoutRecording::rendered`].
     render: Option<RenderDependencies>,
@@ -630,7 +632,10 @@ impl Window {
     ) -> Option<LayoutId> {
         let record = &self.rendered_frame.retained.records[previous];
         let layout = record.layout.as_ref()?;
-        if layout.rem_size != self.rem_size() || layout.text_style != self.text_style() {
+        if layout.rem_size != self.rem_size()
+            || layout.text_style != self.text_style()
+            || !self.inherited_scopes_match(&layout.inherited_scope_ids)
+        {
             return None;
         }
         if !self
@@ -683,6 +688,7 @@ impl Window {
             text_style: self.text_style(),
             rem_size: self.rem_size(),
             parent_layout_key: self.parent_layout_key(),
+            inherited_scope_ids: self.inherited_scope_ids(),
             render: None,
         }
     }
@@ -710,6 +716,7 @@ impl Window {
             text_style: recording.text_style,
             rem_size: recording.rem_size,
             parent_layout_key: recording.parent_layout_key,
+            inherited_scope_ids: recording.inherited_scope_ids,
         };
         (Some(Rc::new(layout)), dependencies)
     }

@@ -435,7 +435,7 @@ pub(crate) fn insert_layer(
         policy::note_work(window, id, 0.);
         return;
     }
-    if record.has_paths {
+    if record.has_paths || record.has_barriers {
         let content = record.content.clone();
         draw_into_frame(window, content.operations(), translation);
         return;
@@ -668,7 +668,8 @@ pub(crate) fn draw_into_frame<'a>(
                 crate::fast::rounded_clip::record(scene, clip.translated(delta))
             }
             PaintOperation::StartRoundedClip(clip, scale) => {
-                scene.push_rounded_clip(clip, *scale)
+                let clip = translate_rounded_clip(clip, delta, *scale);
+                scene.push_rounded_clip(&clip, *scale);
             }
             PaintOperation::EndRoundedClip => scene.pop_rounded_clip(),
         }
@@ -760,6 +761,14 @@ fn repaint(
         .paint_operations
         .iter()
         .any(|operation| matches!(operation, PaintOperation::Primitive(Primitive::Path(_))));
+    let has_barriers = content.paint_operations.iter().any(|operation| {
+        matches!(
+            operation,
+            PaintOperation::Primitive(Primitive::BackdropBlur(_))
+                | PaintOperation::StartRoundedClip(..)
+                | PaintOperation::EndRoundedClip
+        )
+    });
     let mut visible = painting.viewport.scale(scale_factor);
     visible.origin += to_content;
     let mut rendered_work = 0;
@@ -800,6 +809,7 @@ fn repaint(
         dependencies: painting.dependencies.union(&paint_dependencies),
         views,
         has_paths,
+        has_barriers,
         overlay,
         view_layouts: Rc::new(mem::take(&mut painting.view_layouts)),
         a11y: painting.a11y.take(),
@@ -930,12 +940,26 @@ fn translated_scene(scene: &Scene, delta: Point<ScaledPixels>) -> Scene {
                 crate::fast::rounded_clip::record(&mut translated, clip.translated(delta))
             }
             PaintOperation::StartRoundedClip(clip, scale) => {
-                translated.push_rounded_clip(clip, *scale)
+                let clip = translate_rounded_clip(clip, delta, *scale);
+                translated.push_rounded_clip(&clip, *scale);
             }
             PaintOperation::EndRoundedClip => translated.pop_rounded_clip(),
         }
     }
     translated.finish();
+    translated
+}
+
+pub(crate) fn translate_rounded_clip(
+    clip: &crate::RoundedClip,
+    delta: Point<ScaledPixels>,
+    scale: f32,
+) -> crate::RoundedClip {
+    let mut translated = clip.clone();
+    if scale != 0.0 {
+        translated.bounds.origin =
+            translated.bounds.origin + point(Pixels(delta.x.0 / scale), Pixels(delta.y.0 / scale));
+    }
     translated
 }
 

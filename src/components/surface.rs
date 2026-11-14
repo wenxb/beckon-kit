@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Corners, Element, ElementId, GlobalElementId,
+    AnyElement, App, Bounds, BoxShadow, Corners, Edges, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, RenderOnce, Style,
     StyleRefinement, Styled, Window, div, fill, point, prelude::*, px, size,
 };
@@ -84,7 +84,11 @@ impl RenderOnce for Surface {
         } else {
             vec![BoxShadow::new(px(0.0), px(6.0), theme.colors.shadow).blur_radius(px(24.0))]
         };
-        let material = material_background(
+        let custom_border_widths = self.style.border_widths.top.is_some()
+            || self.style.border_widths.right.is_some()
+            || self.style.border_widths.bottom.is_some()
+            || self.style.border_widths.left.is_some();
+        let mut material = material_background(
             self.material,
             self.backdrop,
             &resolved_style,
@@ -92,8 +96,15 @@ impl RenderOnce for Surface {
             &theme,
             window,
         );
-        // Material is painted by the background child, not duplicated by Div.
+        if custom_border_widths {
+            material.border_widths = resolved_style.border_widths.to_pixels(window.rem_size());
+        }
+        if let Some(border_color) = self.style.border_color {
+            material.plan.border = border_color;
+        }
+        // Material and borders are painted by the background child, not duplicated by Div.
         body.style().background = None;
+        body.style().border_color = None;
         body.style().box_shadow = None;
         // Each child has a later draw order without adding a layout node.
         body.child(material)
@@ -110,7 +121,9 @@ pub(super) fn material_background(
     window: &Window,
 ) -> SurfaceElement {
     if backdrop.is_none() && material == Material::Frosted {
-        backdrop = Some(Rc::new(SceneBackdrop::new(theme.frosted.blur_sigma)));
+        backdrop = Some(Rc::new(
+            SceneBackdrop::new(theme.frosted.blur_sigma).with_saturation(theme.frosted.saturation),
+        ));
     }
     let kind = backdrop
         .as_ref()
@@ -133,6 +146,7 @@ pub(super) fn material_background(
     SurfaceElement {
         style: background_style,
         corners: style.corner_radii,
+        border_widths: Edges::all(px(1.0)),
         plan: material.resolve(theme, kind),
         backdrop,
         fallback: theme.colors.surface.alpha(1.0),
@@ -143,6 +157,7 @@ pub(super) fn material_background(
 pub(super) struct SurfaceElement {
     style: Style,
     corners: Corners<gpui::AbsoluteLength>,
+    pub(super) border_widths: Edges<Pixels>,
     pub(super) plan: MaterialPlan,
     backdrop: Option<Rc<dyn Backdrop>>,
     fallback: gpui::Hsla,
@@ -203,33 +218,31 @@ impl Element for SurfaceElement {
             .to_pixels(window.rem_size())
             .clamp_radii_for_quad_size(bounds.size);
         window.paint_drop_shadows(bounds, corners, &self.shadows);
-        window.paint_layer(bounds, |window| {
-            let painted = self.plan.uses_backdrop
-                && self.backdrop.as_ref().is_some_and(|backdrop| {
-                    backdrop.paint(bounds, corners, window, cx).unwrap_or(false)
-                });
-            // Never paint an opaque fill before scene sampling: it would erase
-            // the very background the blur needs to read.
-            window.paint_layer(bounds, |window| {
-                let fill_color = if self.plan.uses_backdrop && !painted {
-                    self.fallback
-                } else {
-                    self.plan.fill
-                };
-                window.paint_quad(
-                    fill(bounds, fill_color)
-                        .corner_radii(corners)
-                        .border_widths(px(1.0))
-                        .border_color(self.plan.border),
-                );
-                let inset = corners.top_left.max(corners.top_right).max(px(1.0));
-                let highlight = Bounds::new(
-                    bounds.origin + point(inset, px(1.0)),
-                    size((bounds.size.width - inset * 2.0).max(px(0.0)), px(1.0)),
-                );
-                window.paint_quad(fill(highlight, self.plan.highlight));
-                window.paint_inset_shadows(bounds, corners, &self.shadows);
+        let painted = self.plan.uses_backdrop
+            && self.backdrop.as_ref().is_some_and(|backdrop| {
+                backdrop.paint(bounds, corners, window, cx).unwrap_or(false)
             });
+        // Never paint an opaque fill before scene sampling: it would erase
+        // the very background the blur needs to read.
+        window.paint_layer(bounds, |window| {
+            let fill_color = if self.plan.uses_backdrop && !painted {
+                self.fallback
+            } else {
+                self.plan.fill
+            };
+            window.paint_quad(
+                fill(bounds, fill_color)
+                    .corner_radii(corners)
+                    .border_widths(self.border_widths)
+                    .border_color(self.plan.border),
+            );
+            let inset = corners.top_left.max(corners.top_right).max(px(1.0));
+            let highlight = Bounds::new(
+                bounds.origin + point(inset, px(1.0)),
+                size((bounds.size.width - inset * 2.0).max(px(0.0)), px(1.0)),
+            );
+            window.paint_quad(fill(highlight, self.plan.highlight));
+            window.paint_inset_shadows(bounds, corners, &self.shadows);
         });
     }
 }

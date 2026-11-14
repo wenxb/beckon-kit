@@ -8,7 +8,11 @@ pub(super) struct Pipelines {
     pub present: wgpu::RenderPipeline,
 }
 
-pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Pipelines {
+pub(super) fn new(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    fast_clip_layout: &wgpu::BindGroupLayout,
+) -> Pipelines {
     let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -42,18 +46,28 @@ pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Pipelin
         label: Some("backdrop_present_layout"),
         entries: &[texture_entry(0)],
     });
+    let module_source = format!(
+        "{}\n{}",
+        include_str!("shaders.wgsl"),
+        crate::fast::rounded_clip::clip_shader_functions(1)
+    );
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("backdrop_shaders"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(module_source.into()),
     });
     let present_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("backdrop_present_shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("present.wgsl").into()),
     });
-    let pipeline = |label, vertex, fragment, target, bind_layout, shader: &wgpu::ShaderModule| {
+    let pipeline = |label,
+                    vertex,
+                    fragment,
+                    target,
+                    bind_layouts: &[Option<&wgpu::BindGroupLayout>],
+                    shader: &wgpu::ShaderModule| {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(label),
-            bind_group_layouts: &[Some(bind_layout)],
+            bind_group_layouts: bind_layouts,
             immediate_size: 0,
         });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -84,13 +98,16 @@ pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Pipelin
             cache: None,
         })
     };
+    let filter_layouts = [Some(&layout)];
+    let composite_layouts = [Some(&layout), Some(fast_clip_layout)];
+    let present_layouts = [Some(&present_layout)];
     Pipelines {
         downsample: pipeline(
             "backdrop_downsample",
             "vs_fullscreen",
             "fs_downsample",
             super::WORK_FORMAT,
-            &layout,
+            &filter_layouts,
             &module,
         ),
         horizontal: pipeline(
@@ -98,7 +115,7 @@ pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Pipelin
             "vs_fullscreen",
             "fs_horizontal",
             super::WORK_FORMAT,
-            &layout,
+            &filter_layouts,
             &module,
         ),
         vertical: pipeline(
@@ -106,7 +123,7 @@ pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Pipelin
             "vs_fullscreen",
             "fs_vertical",
             super::WORK_FORMAT,
-            &layout,
+            &filter_layouts,
             &module,
         ),
         composite: pipeline(
@@ -114,7 +131,7 @@ pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Pipelin
             "vs_fullscreen",
             "fs_composite",
             format,
-            &layout,
+            &composite_layouts,
             &module,
         ),
         present: pipeline(
@@ -122,7 +139,7 @@ pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Pipelin
             "vs_fullscreen",
             "fs_present",
             format,
-            &present_layout,
+            &present_layouts,
             &present_module,
         ),
         layout,

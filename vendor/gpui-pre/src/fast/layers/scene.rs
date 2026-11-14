@@ -129,7 +129,8 @@ impl LayerFrame {
                     crate::fast::rounded_clip::record(&mut scene, clip.translated(delta))
                 }
                 PaintOperation::StartRoundedClip(clip, scale) => {
-                    scene.push_rounded_clip(clip, *scale)
+                    let clip = super::paint::translate_rounded_clip(clip, delta, *scale);
+                    scene.push_rounded_clip(&clip, *scale);
                 }
                 PaintOperation::EndRoundedClip => scene.pop_rounded_clip(),
             }

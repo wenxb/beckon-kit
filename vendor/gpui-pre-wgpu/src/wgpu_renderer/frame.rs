@@ -109,7 +109,13 @@ impl WgpuRendererCore {
                         let resources = self.resources();
                         let backdrop = resources.backdrop.as_ref().expect("backdrop capability");
                         for blur in &scene.backdrop_blurs[range] {
-                            backdrop.encode(&resources.device, &mut encoder, blur, size);
+                            backdrop.encode(
+                                &resources.device,
+                                &mut encoder,
+                                blur,
+                                size,
+                                (&resources.bind_group_layouts.fast_rounded_clip.unmasked, 0),
+                            );
                         }
                         pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("main_pass_after_backdrop"),

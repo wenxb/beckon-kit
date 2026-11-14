@@ -57,6 +57,10 @@ pub(crate) struct LayerRecord {
     /// list row drew over the overlay of a row before it. Such content is
     /// drawn into the frame instead.
     pub(crate) has_paths: bool,
+    /// Whether the content includes ordering barriers (`BackdropBlur` or
+    /// `StartRoundedClip`/`EndRoundedClip`) that must execute directly against
+    /// the frame render target rather than offscreen cached tiles.
+    pub(crate) has_barriers: bool,
     /// The paths the content painted, and what it drew over them, in
     /// content space, in drawing order: left out of `content`, and drawn
     /// into the frame over the layer's tiles wherever it is composited

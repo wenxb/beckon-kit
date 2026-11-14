@@ -17,12 +17,26 @@ impl Window {
         corner_radii: Corners<Pixels>,
         sigma: Pixels,
     ) -> bool {
+        self.paint_backdrop_blur_with_saturation(bounds, corner_radii, sigma, 1.0)
+    }
+
+    /// Filter previously painted scene content with explicit chroma saturation
+    /// (`1.0` leaves chroma unchanged; `1.8` matches CSS `saturate(180%)`).
+    pub fn paint_backdrop_blur_with_saturation(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        sigma: Pixels,
+        saturation: f32,
+    ) -> bool {
         self.invalidator.debug_assert_paint();
         let sigma_value = f32::from(sigma);
         if !self.is_backdrop_blur_supported()
             || !sigma_value.is_finite()
             || !(0.0..=64.0).contains(&sigma_value)
             || sigma_value == 0.0
+            || !saturation.is_finite()
+            || !(0.0..=4.0).contains(&saturation)
         {
             return false;
         }
@@ -40,6 +54,7 @@ impl Window {
                 .clamp_radii_for_quad_size(bounds.size),
             sigma: sigma.scale(self.scale_factor()),
             opacity: self.element_opacity(),
+            saturation,
         });
         true
     }
@@ -47,6 +62,6 @@ impl Window {
     /// Blur primitives from the completed frame, without rendering or reading images.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_backdrop_blurs(&self) -> Vec<BackdropBlur> {
-        self.rendered_frame.scene.backdrop_blurs.clone()
+        self.rendered_frame.scene.test_painted_primitives().2
     }
 }

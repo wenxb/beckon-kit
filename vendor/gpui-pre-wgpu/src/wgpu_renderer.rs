@@ -1,4 +1,5 @@
 mod frame;
+mod snapshot;
 #[cfg(all(
     not(target_family = "wasm"),
     any(test, feature = "bench-support", feature = "test-support")
@@ -1464,9 +1465,24 @@ impl WgpuRendererCore {
             self.max_texture_size
         );
 
+        let (nested_blurs, nested_clips);
+        let (backdrop_blurs, rounded_clips) = if scene.has_nested_clip_groups() {
+            let mut blurs = Vec::new();
+            let mut clips = Vec::new();
+            scene.collect_backdrop_effects(&mut blurs, &mut clips);
+            nested_blurs = blurs;
+            nested_clips = clips;
+            (nested_blurs.as_slice(), nested_clips.as_slice())
+        } else {
+            (
+                scene.backdrop_blurs.as_slice(),
+                scene.rounded_clips.as_slice(),
+            )
+        };
+
         let mut depth = 0usize;
         let mut maximum = 0usize;
-        for boundary in &scene.rounded_clips {
+        for boundary in rounded_clips {
             if boundary.begin {
                 depth += 1;
                 maximum = maximum.max(depth);
@@ -1504,7 +1520,7 @@ impl WgpuRendererCore {
         };
         crate::fast::globals::write_globals(self, &globals, &path_globals, &gamma_params);
 
-        let use_backdrop = (!scene.backdrop_blurs.is_empty() || !scene.rounded_clips.is_empty())
+        let use_backdrop = (!backdrop_blurs.is_empty() || !rounded_clips.is_empty())
             && self.resources.backdrop.is_some();
         let frame_view = if use_backdrop {
             let backdrop = self
@@ -1515,8 +1531,9 @@ impl WgpuRendererCore {
             backdrop.prepare(
                 &self.resources.device,
                 size,
-                &scene.backdrop_blurs,
-                &scene.rounded_clips,
+                backdrop_blurs,
+                rounded_clips,
+                &self.resources.bind_group_layouts.fast_rounded_clip.layout,
             );
             backdrop.scene_view()
         } else {

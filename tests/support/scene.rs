@@ -26,6 +26,7 @@ pub fn blur(bounds: Bounds<ScaledPixels>, sigma: f32) -> BackdropBlur {
         corner_radii: Corners::default(),
         sigma: ScaledPixels(sigma),
         opacity: 1.0,
+        saturation: 1.0,
     }
 }
 

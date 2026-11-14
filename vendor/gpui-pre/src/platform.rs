@@ -1438,6 +1438,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Inform the adapter of updated window bounds.
     fn a11y_update_window_bounds(&self) {}
 
+    /// Renders `scene` to an offscreen target and returns tightly-packed RGBA8 pixels if supported.
+    fn capture_scene_rgba(&self, _scene: &Scene) -> Result<Option<(Size<DevicePixels>, Vec<u8>)>> {
+        Ok(None)
+    }
+
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         None

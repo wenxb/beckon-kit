@@ -144,9 +144,7 @@ pub(crate) fn lift(content: Scene) -> (Scene, Rc<[Primitive]>) {
             PaintOperation::FastRoundedClip(clip) => {
                 crate::fast::rounded_clip::record(&mut rest, clip)
             }
-            PaintOperation::StartRoundedClip(clip, scale) => {
-                rest.push_rounded_clip(&clip, scale)
-            }
+            PaintOperation::StartRoundedClip(clip, scale) => rest.push_rounded_clip(&clip, scale),
             PaintOperation::EndRoundedClip => rest.pop_rounded_clip(),
         }
     }

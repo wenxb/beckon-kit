@@ -103,93 +103,128 @@ impl Scene {
         {
             return;
         }
-        enum Item {
-            Operation(PaintOperation),
-            Group(u64),
-        }
-        struct Group {
-            clip: RoundedClip,
-            scale: f32,
-            items: Vec<Item>,
-        }
-        let operations = std::mem::take(&mut self.paint_operations);
-        let mut groups: HashMap<u64, Group> = HashMap::new();
-        let mut root = Vec::new();
-        let mut stack = Vec::new();
-        for op in operations.iter().cloned() {
-            match op {
-                PaintOperation::StartRoundedClip(clip, scale) => {
-                    let id = clip.id;
-                    if !groups.contains_key(&id) {
-                        let item = Item::Group(id);
-                        if let Some(parent) = stack.last() {
-                            groups.get_mut(parent).unwrap().items.push(item);
-                        } else {
-                            root.push(item);
-                        }
-                        groups.insert(
-                            id,
-                            Group {
-                                clip,
-                                scale,
-                                items: Vec::new(),
-                            },
-                        );
+        let (resolved, original) = self.take_coalesced_rounded_clip_operations();
+        let layers = std::mem::take(&mut self.layers);
+        self.clear();
+        self.layers = layers;
+        if let Some(operations) = resolved {
+            let mut clip_stack = Vec::new();
+            for operation in operations {
+                match operation {
+                    PaintOperation::Primitive(p) => self.insert_primitive(p),
+                    PaintOperation::StartLayer(b) => self.push_layer(b),
+                    PaintOperation::EndLayer => self.pop_layer(),
+                    PaintOperation::FastRoundedClip(fast_clip) => {
+                        crate::fast::rounded_clip::record(self, fast_clip)
                     }
-                    stack.push(id);
-                }
-                PaintOperation::EndRoundedClip => {
-                    stack.pop().expect("balanced rounded clip");
-                }
-                op => {
-                    let item = Item::Operation(op);
-                    if let Some(parent) = stack.last() {
-                        groups.get_mut(parent).unwrap().items.push(item);
-                    } else {
-                        root.push(item);
-                    }
-                }
-            }
-        }
-        assert!(stack.is_empty(), "balanced rounded clip");
-        fn append(items: Vec<Item>, groups: &mut HashMap<u64, Group>, scene: &mut Scene) {
-            for item in items {
-                match item {
-                    Item::Operation(PaintOperation::Primitive(p)) => scene.insert_primitive(p),
-                    Item::Operation(PaintOperation::StartLayer(b)) => scene.push_layer(b),
-                    Item::Operation(PaintOperation::EndLayer) => scene.pop_layer(),
-                    Item::Operation(PaintOperation::FastRoundedClip(fast_clip)) => {
-                        crate::fast::rounded_clip::record(scene, fast_clip)
-                    }
-                    Item::Operation(_) => unreachable!(),
-                    Item::Group(id) => {
-                        let group = groups.remove(&id).unwrap();
+                    PaintOperation::StartRoundedClip(clip, scale) => {
                         let boundary = RoundedClipBoundary {
                             order: 0,
-                            bounds: group.clip.bounds.scale(group.scale),
-                            radii: group.clip.radii.scale(group.scale),
+                            bounds: clip.bounds.scale(scale),
+                            radii: clip.radii.scale(scale),
                             begin: true,
                         };
-                        scene.insert_clip_boundary(boundary);
-                        append(group.items, groups, scene);
-                        scene.insert_clip_boundary(RoundedClipBoundary {
+                        self.insert_clip_boundary(boundary);
+                        clip_stack.push(boundary);
+                    }
+                    PaintOperation::EndRoundedClip => {
+                        let boundary = clip_stack.pop().expect("balanced rounded clip");
+                        self.insert_clip_boundary(RoundedClipBoundary {
                             begin: false,
                             ..boundary
                         });
                     }
                 }
             }
+            assert!(clip_stack.is_empty(), "balanced rounded clip");
         }
-        let layers = std::mem::take(&mut self.layers);
-        self.clear();
-        self.layers = layers;
-        append(root, &mut groups, self);
-        self.paint_operations = operations;
+        self.paint_operations = original;
     }
-    fn insert_clip_boundary(&mut self, mut boundary: RoundedClipBoundary) {
+
+    pub(super) fn take_coalesced_rounded_clip_operations(
+        &mut self,
+    ) -> (Option<Vec<PaintOperation>>, Vec<PaintOperation>) {
+        let original = std::mem::take(&mut self.paint_operations);
+        if !original
+            .iter()
+            .any(|o| matches!(o, PaintOperation::StartRoundedClip(..)))
+        {
+            return (None, original);
+        }
+        (Some(coalesce_rounded_clip_groups(&original)), original)
+    }
+
+    pub(crate) fn insert_clip_boundary(&mut self, mut boundary: RoundedClipBoundary) {
         boundary.order = self.maximum_order + 1;
         self.maximum_order = boundary.order;
         self.minimum_order = boundary.order + 1;
         self.rounded_clips.push(boundary);
     }
+}
+
+fn coalesce_rounded_clip_groups(operations: &[PaintOperation]) -> Vec<PaintOperation> {
+    enum Item {
+        Operation(PaintOperation),
+        Group(u64),
+    }
+    struct Group {
+        clip: RoundedClip,
+        scale: f32,
+        items: Vec<Item>,
+    }
+    let mut groups: HashMap<u64, Group> = HashMap::new();
+    let mut root = Vec::new();
+    let mut stack = Vec::new();
+    for op in operations.iter().cloned() {
+        match op {
+            PaintOperation::StartRoundedClip(clip, scale) => {
+                let id = clip.id;
+                if !groups.contains_key(&id) {
+                    let item = Item::Group(id);
+                    if let Some(parent) = stack.last() {
+                        groups.get_mut(parent).unwrap().items.push(item);
+                    } else {
+                        root.push(item);
+                    }
+                    groups.insert(
+                        id,
+                        Group {
+                            clip,
+                            scale,
+                            items: Vec::new(),
+                        },
+                    );
+                }
+                stack.push(id);
+            }
+            PaintOperation::EndRoundedClip => {
+                stack.pop().expect("balanced rounded clip");
+            }
+            op => {
+                let item = Item::Operation(op);
+                if let Some(parent) = stack.last() {
+                    groups.get_mut(parent).unwrap().items.push(item);
+                } else {
+                    root.push(item);
+                }
+            }
+        }
+    }
+    assert!(stack.is_empty(), "balanced rounded clip");
+    fn flatten(items: Vec<Item>, groups: &mut HashMap<u64, Group>, out: &mut Vec<PaintOperation>) {
+        for item in items {
+            match item {
+                Item::Operation(op) => out.push(op),
+                Item::Group(id) => {
+                    let group = groups.remove(&id).unwrap();
+                    out.push(PaintOperation::StartRoundedClip(group.clip, group.scale));
+                    flatten(group.items, groups, out);
+                    out.push(PaintOperation::EndRoundedClip);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(operations.len());
+    flatten(root, &mut groups, &mut out);
+    out
 }

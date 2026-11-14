@@ -104,6 +104,18 @@ impl Scene {
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+        self.insert_primitive_with_barrier(primitive, false);
+    }
+
+    pub(crate) fn insert_barrier_primitive(&mut self, primitive: impl Into<Primitive>) {
+        self.insert_primitive_with_barrier(primitive, true);
+    }
+
+    fn insert_primitive_with_barrier(
+        &mut self,
+        primitive: impl Into<Primitive>,
+        force_barrier: bool,
+    ) {
         let mut primitive = primitive.into();
         let clipped_bounds = primitive
             .bounds()
@@ -113,9 +125,9 @@ impl Scene {
             return;
         }
 
-        // Blur reads all earlier pixels, including its sampling halo. Treat it as
-        // a barrier even inside a batching layer; future neighbors must not leak in.
-        let order = if matches!(primitive, Primitive::BackdropBlur(_)) {
+        // Blur and barrier-containing clip groups read earlier pixels; treat them as
+        // barriers even inside a batching layer so future neighbors cannot sneak in.
+        let order = if force_barrier || matches!(primitive, Primitive::BackdropBlur(_)) {
             let minimum = self.minimum_order.max(self.maximum_order + 1);
             let order = self
                 .primitive_bounds
@@ -194,9 +206,195 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
-        self.finish_rounded_clips();
+        if self.fast_rounded_clip.compiled {
+            self.backdrop_blurs.sort_by_key(|blur| blur.order);
+            crate::fast::scene::sort_in_drawing_order(self);
+            return;
+        }
+        if self.fast_rounded_clip.scopes.is_empty() {
+            self.finish_rounded_clips();
+        } else {
+            let (resolved, original) = self.take_coalesced_rounded_clip_operations();
+            crate::fast::rounded_clip_scene::compile_operations(self, resolved, original);
+        }
         self.backdrop_blurs.sort_by_key(|blur| blur.order);
         crate::fast::scene::sort_in_drawing_order(self);
+    }
+
+    pub fn clip_group_scene(&self, texture_id: crate::AtlasTextureId) -> Option<&Scene> {
+        if texture_id.index < 0xF100_0000 {
+            return None;
+        }
+        let key = texture_id.index - 0xF000_0000;
+        self.layers
+            .frames
+            .iter()
+            .find(|frame| frame.key.0 == key && frame.tile_size == 0)
+            .and_then(|frame| frame.content.scene())
+    }
+
+    pub fn has_nested_clip_groups(&self) -> bool {
+        self.layers
+            .frames
+            .iter()
+            .any(|frame| frame.tile_size == 0 && frame.key.0 != u32::MAX)
+    }
+
+    pub fn has_backdrop_effects(&self) -> bool {
+        if !self.backdrop_blurs.is_empty() || !self.rounded_clips.is_empty() {
+            return true;
+        }
+        self.layers.frames.iter().any(|frame| {
+            frame.tile_size == 0
+                && frame.key.0 != u32::MAX
+                && frame
+                    .content
+                    .scene()
+                    .is_some_and(Scene::has_backdrop_effects)
+        })
+    }
+
+    pub fn collect_backdrop_effects(
+        &self,
+        blurs: &mut Vec<BackdropBlur>,
+        clips: &mut Vec<RoundedClipBoundary>,
+    ) {
+        if !self.has_nested_clip_groups() {
+            blurs.extend_from_slice(&self.backdrop_blurs);
+            clips.extend_from_slice(&self.rounded_clips);
+            return;
+        }
+        for batch in self.batches() {
+            match batch {
+                PrimitiveBatch::BackdropBlurs(range) => {
+                    blurs.extend_from_slice(&self.backdrop_blurs[range]);
+                }
+                PrimitiveBatch::RoundedClips(range) => {
+                    clips.extend_from_slice(&self.rounded_clips[range]);
+                }
+                PrimitiveBatch::PolychromeSprites { texture_id, range } => {
+                    if let Some(child) = self.clip_group_scene(texture_id) {
+                        for _ in range {
+                            child.collect_backdrop_effects(blurs, clips);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn all_backdrop_blurs(&self) -> Vec<BackdropBlur> {
+        if !self.has_nested_clip_groups() {
+            return self.backdrop_blurs.clone();
+        }
+        let mut blurs = Vec::new();
+        let mut clips = Vec::new();
+        self.collect_backdrop_effects(&mut blurs, &mut clips);
+        blurs
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn test_painted_primitives(&self) -> (Vec<Quad>, Vec<Underline>, Vec<BackdropBlur>) {
+        if !self.has_nested_clip_groups() {
+            return (
+                self.quads.clone(),
+                self.underlines.clone(),
+                self.backdrop_blurs.clone(),
+            );
+        }
+        let mut quads = Vec::new();
+        let mut underlines = Vec::new();
+        let mut blurs = Vec::new();
+        let mut next_order = 0;
+        self.collect_test_primitives(&mut quads, &mut underlines, &mut blurs, &mut next_order);
+        (quads, underlines, blurs)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn collect_test_primitives(
+        &self,
+        quads: &mut Vec<Quad>,
+        underlines: &mut Vec<Underline>,
+        blurs: &mut Vec<BackdropBlur>,
+        next_order: &mut u32,
+    ) {
+        fn advance(local: u32, prev_local: &mut Option<u32>, next_order: &mut u32) -> u32 {
+            if *prev_local != Some(local) {
+                *prev_local = Some(local);
+                *next_order += 1;
+            }
+            *next_order
+        }
+
+        let mut prev_local = None;
+        for batch in self.batches() {
+            match batch {
+                PrimitiveBatch::RoundedClips(range) => {
+                    for clip in &self.rounded_clips[range] {
+                        advance(clip.order, &mut prev_local, next_order);
+                    }
+                }
+                PrimitiveBatch::BackdropBlurs(range) => {
+                    for blur in &self.backdrop_blurs[range] {
+                        let mut blur = blur.clone();
+                        blur.order = advance(blur.order, &mut prev_local, next_order);
+                        blurs.push(blur);
+                    }
+                }
+                PrimitiveBatch::Shadows(range) => {
+                    for shadow in &self.shadows[range] {
+                        advance(shadow.order, &mut prev_local, next_order);
+                    }
+                }
+                PrimitiveBatch::Quads(range) => {
+                    for quad in &self.quads[range] {
+                        let mut quad = quad.clone();
+                        quad.order = advance(quad.order, &mut prev_local, next_order);
+                        quads.push(quad);
+                    }
+                }
+                PrimitiveBatch::Paths(range) => {
+                    for path in &self.paths[range] {
+                        advance(path.order, &mut prev_local, next_order);
+                    }
+                }
+                PrimitiveBatch::Underlines(range) => {
+                    for underline in &self.underlines[range] {
+                        let mut underline = underline.clone();
+                        underline.order = advance(underline.order, &mut prev_local, next_order);
+                        underlines.push(underline);
+                    }
+                }
+                PrimitiveBatch::MonochromeSprites { range, .. } => {
+                    for sprite in &self.monochrome_sprites[range] {
+                        advance(sprite.order, &mut prev_local, next_order);
+                    }
+                }
+                PrimitiveBatch::SubpixelSprites { range, .. } => {
+                    for sprite in &self.subpixel_sprites[range] {
+                        advance(sprite.order, &mut prev_local, next_order);
+                    }
+                }
+                PrimitiveBatch::PolychromeSprites { texture_id, range } => {
+                    if let Some(child) = self.clip_group_scene(texture_id) {
+                        for sprite in &self.polychrome_sprites[range] {
+                            advance(sprite.order, &mut prev_local, next_order);
+                            child.collect_test_primitives(quads, underlines, blurs, next_order);
+                        }
+                    } else {
+                        for sprite in &self.polychrome_sprites[range] {
+                            advance(sprite.order, &mut prev_local, next_order);
+                        }
+                    }
+                }
+                PrimitiveBatch::Surfaces(range) => {
+                    for surface in &self.surfaces[range] {
+                        advance(surface.order, &mut prev_local, next_order);
+                    }
+                }
+            }
+        }
     }
 
     #[cfg_attr(

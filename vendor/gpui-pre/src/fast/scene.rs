@@ -183,6 +183,10 @@ impl Scene {
                     lines.push(format!("layer {bounds:?}"))
                 }
                 crate::PaintOperation::EndLayer => lines.push("end layer".into()),
+                crate::PaintOperation::StartRoundedClip(clip, _) => {
+                    lines.push(format!("start rounded clip {clip:?}"))
+                }
+                crate::PaintOperation::EndRoundedClip => lines.push("end rounded clip".into()),
                 crate::PaintOperation::FastRoundedClip(clip) => {
                     lines.push(format!("rounded clip {clip:?}"))
                 }
@@ -229,7 +233,6 @@ impl Scene {
 /// numbers from zero, would interleave them.
 #[inline]
 pub(crate) fn sort_in_drawing_order(scene: &mut Scene) {
-    crate::fast::rounded_clip_scene::compile(scene);
     let scratch = &mut scene.sort_scratch;
     macro_rules! sort {
         ($field:ident, $order:expr) => {
