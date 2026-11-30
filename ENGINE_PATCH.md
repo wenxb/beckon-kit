@@ -76,6 +76,7 @@ WGPU / Metal / DirectX 描边内缘先将覆盖率乘到描边 alpha，再做 so
 - **视图保留与局部拼接（Retained Subtrees & Splicing，`gpui-pre/src/fast/retained.rs`、`splice.rs`、`dependencies.rs`）**：自动追踪每个 `Entity<V: Render>` 读取的实体、全局状态、滚动/列表版本及悬停状态；未变更子树直接复用上一帧布局、hitbox、dispatch 节点、绘制原语与 `test-support` `element_snapshots`；父视图仅因嵌套子视图更新而变脏时，仅重绘变脏子视图并拼接前后区间。
 - **Taffy 节点跨帧保留与文本测量 Carry/Replay（`gpui-pre/src/fast/layout.rs`、`text.rs`）**：跨帧保留 Taffy 树节点与缓存，仅在样式指纹、子节点列表或测量结果实际变化时写回；文本未变或尺寸约束结果不变时不触发祖先重新布局。
 - **滚动瓦片层（Scroll Layers，`gpui-pre/src/fast/layers/`、`gpui-pre-wgpu/src/fast/layers/`）**：满足不透明纯色底的滚动容器在连续滚动时将内容栅格化为 GPU 瓦片并在偏移变化时直接合成；含 `BackdropBlur` 或 `StartRoundedClip` / `EndRoundedClip` 屏障的子树自动回退至 `Bypass` 直接渲染，保证毛玻璃实时采样当前帧背景。
+- **容器级滚动悬停冻结（`gpui-pre/src/fast/layers/hover_freeze.rs`、`elements/div.rs`、`elements/list.rs`）**：仅当滚动容器经边界 clamp 后实际产生偏移变化（含 `ScrollHandle` 平滑滚动帧）时，冻结**该容器子 hitbox 区间**内的 hover 与 tooltip 直至指针真实移动，并回收滚出虚拟视口的 `on_hover` 监听；容器外元素、祖先控件与 `deferred` 浮层零闪烁。
 - **WGPU 单次实例上传、BindGroup 缓存与路径分组光栅化（`gpui-pre-wgpu/src/fast/frame.rs`）**：全帧图元与路径顶点合并为单次 `write_buffer_with` 上传，复用 `BindGroupCache`，不重叠的路径批次合并光栅化 pass，并在 `draw_scene` / `record` 内原生接入 `PrimitiveBatch::RoundedClips`、`PrimitiveBatch::BackdropBlurs` 与 `backdrop.present`。
 ## 维护边界
 

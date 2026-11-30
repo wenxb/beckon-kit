@@ -351,3 +351,99 @@ fn scroll_layer_with_backdrop_blur_bypasses_tile_cache_and_stays_live_on_gpu() {
         );
     }
 }
+
+#[test]
+fn feathered_backdrop_blur_near_client_frame_edge_does_not_sample_csd_shadows() {
+    use beckon_kit::theme::{Appearance, Theme};
+    use beckon_kit::window::{FrameMode, TitlebarMode};
+    use gpui::{Bounds, Corners, Pixels, canvas, div, point, prelude::*, px, rgb, size};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let mut cx = headless_gpu_cx();
+
+    struct EdgeBlurScene {
+        host_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    }
+
+    impl gpui::Render for EdgeBlurScene {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let host_bounds = self.host_bounds.clone();
+            div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .bg(rgb(0xfafafa))
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            host_bounds.set(Some(bounds));
+                            bounds
+                        },
+                        |bounds, _, window, _| {
+                            let blur_bounds = Bounds::new(
+                                point(bounds.right() - px(96.0), bounds.top() - px(64.0)),
+                                size(px(160.0), px(180.0)),
+                            );
+                            window.paint_backdrop_blur_feathered(
+                                blur_bounds,
+                                Corners::all(px(22.0)),
+                                px(12.0),
+                                1.0,
+                                px(12.0),
+                            );
+                        },
+                    )
+                    .size_full(),
+                )
+        }
+    }
+
+    let host_bounds = Rc::new(Cell::new(None));
+    let host_ref = host_bounds.clone();
+    let handle = cx.update(|cx| {
+        WindowConfig::new("EdgeBlurNoDarkBleed")
+            .size(size(px(220.0), px(200.0)))
+            .frame(FrameMode::Client)
+            .titlebar(TitlebarMode::None)
+            .theme(Theme::new(Appearance::Light))
+            .open(cx, |_, cx| {
+                cx.new(|_| EdgeBlurScene {
+                    host_bounds: host_ref,
+                })
+            })
+            .unwrap()
+    });
+    cx.run_until_parked();
+
+    let pixels = test_support::render_pixels(&mut cx, handle.into());
+    let bounds = host_bounds.get().expect("host bounds recorded");
+    let scale = handle
+        .read_with(&cx, |root, _| root.frame_status().scale_factor)
+        .unwrap();
+    // Sample 2px inside top edge and 2px inside right edge (away from rounded corners).
+    let top_px = pixels
+        .get_pixel(
+            (f32::from(bounds.right() - px(40.0)) * scale) as u32,
+            (f32::from(bounds.top() + px(2.0)) * scale) as u32,
+        )
+        .0;
+    let right_px = pixels
+        .get_pixel(
+            (f32::from(bounds.right() - px(2.0)) * scale) as u32,
+            (f32::from(bounds.top() + px(40.0)) * scale) as u32,
+        )
+        .0;
+    assert!(
+        top_px[0] >= 245 && top_px[1] >= 245 && top_px[2] >= 245,
+        "top edge must not pull in dark CSD shadow pixels: {top_px:?}"
+    );
+    assert!(
+        right_px[0] >= 245 && right_px[1] >= 245 && right_px[2] >= 245,
+        "right edge must not pull in dark CSD shadow pixels: {right_px:?}"
+    );
+}

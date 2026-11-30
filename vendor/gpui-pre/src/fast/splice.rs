@@ -779,10 +779,17 @@ impl Window {
         dispatch: &mut OpenDispatchCopy,
     ) {
         crate::fast::a11y::reuse_prepaint(self, &range);
+        let next_hitboxes_start = self.next_frame.hitboxes.len();
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
                 .cloned(),
+        );
+        crate::fast::layers::hover_freeze::copy_scroll_hitbox_ranges(
+            &self.rendered_frame.scroll_hitbox_ranges,
+            &mut self.next_frame.scroll_hitbox_ranges,
+            range.start.hitboxes_index..range.end.hitboxes_index,
+            next_hitboxes_start,
         );
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests

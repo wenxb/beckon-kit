@@ -1972,7 +1972,7 @@ impl HitboxId {
         if window.captured_hitbox == Some(self) {
             return true;
         }
-        if crate::fast::layers::hover_freeze::hides_hover(window) {
+        if crate::fast::layers::hover_freeze::hides_hover(window, self) {
             return false;
         }
         self.hit_test(window)

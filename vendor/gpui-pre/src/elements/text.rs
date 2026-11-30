@@ -1141,12 +1141,14 @@ impl Element for InteractiveText {
                     register_tooltip_mouse_handlers(
                         &active_tooltip,
                         self.tooltip_id,
+                        &hitbox,
                         build_tooltip,
                         check_is_hovered,
                         check_is_hovered_during_prepaint,
                         interactive_state.long_press_tooltip_active.clone(),
                         None,
                         window,
+                        cx,
                     );
                 }
 

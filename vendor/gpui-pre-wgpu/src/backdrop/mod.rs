@@ -5,7 +5,7 @@ mod geometry;
 mod pipelines;
 
 use geometry::{Geometry, Params};
-use gpui::{BackdropBlur, DevicePixels, Size};
+use gpui::{BackdropBlur, Bounds, DevicePixels, ScaledPixels, Size};
 use wgpu::util::DeviceExt;
 
 const WORK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -127,7 +127,7 @@ impl BackdropRenderer {
         }
         let mut capture = [1, 1];
         let mut samples = [1, 1];
-        for geometry in blurs.iter().filter_map(|blur| Geometry::new(blur, size)) {
+        for geometry in blurs.iter().filter_map(|blur| Geometry::new(blur, size, None)) {
             for axis in 0..2 {
                 capture[axis] = capture[axis].max(geometry.extent[axis]);
                 samples[axis] = samples[axis].max(geometry.samples[axis]);
@@ -177,9 +177,10 @@ impl BackdropRenderer {
         encoder: &mut wgpu::CommandEncoder,
         blur: &BackdropBlur,
         size: Size<DevicePixels>,
+        source_clip: Option<Bounds<ScaledPixels>>,
         fast_clip: (&wgpu::BindGroup, u32),
     ) {
-        let Some(mut geometry) = Geometry::new(blur, size) else {
+        let Some(mut geometry) = Geometry::new(blur, size, source_clip) else {
             return;
         };
         geometry.params.effect[2] = f32::from(self.format.is_srgb());

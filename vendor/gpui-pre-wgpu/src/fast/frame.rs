@@ -888,6 +888,7 @@ pub(crate) fn draw_scene(
     let mut pass = begin_main_pass(encoder, draw.view, draw.label, draw.clear);
     let mut bound = PassState::default();
     let mut clip_depth = 0usize;
+    let mut clip_bounds_stack: Vec<gpui::Bounds<gpui::ScaledPixels>> = Vec::new();
     for step in steps {
         let path_key = step.path_key();
         let upload = step.upload;
@@ -1041,10 +1042,12 @@ pub(crate) fn draw_scene(
                     for boundary in &scene.rounded_clips[range] {
                         if !boundary.begin {
                             clip_depth -= 1;
+                            clip_bounds_stack.pop();
                         }
                         backdrop.encode_clip(target.device, encoder, boundary, clip_depth);
                         if boundary.begin {
                             clip_depth += 1;
+                            clip_bounds_stack.push(boundary.bounds);
                         }
                     }
                     pass = begin_main_pass(encoder, draw.view, "main_pass_after_clip", None);
@@ -1055,12 +1058,17 @@ pub(crate) fn draw_scene(
             PrimitiveBatch::BackdropBlurs(range) => {
                 if let (Some(size), Some(backdrop)) = (draw.backdrop_size, target.backdrop) {
                     drop(pass);
+                    let source_clip = clip_bounds_stack
+                        .iter()
+                        .copied()
+                        .reduce(|acc, bounds| acc.intersect(&bounds));
                     for blur in &scene.backdrop_blurs[range] {
                         backdrop.encode(
                             target.device,
                             encoder,
                             blur,
                             size,
+                            source_clip,
                             (clip_binding, clip_offset),
                         );
                     }

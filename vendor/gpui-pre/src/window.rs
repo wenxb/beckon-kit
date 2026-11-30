@@ -792,7 +792,7 @@ impl HitboxId {
         if window.captured_hitbox == Some(self) {
             return true;
         }
-        if crate::fast::layers::hover_freeze::hides_hover(window) {
+        if crate::fast::layers::hover_freeze::hides_hover(window, self) {
             return false;
         }
         self.hit_test(window)
@@ -1057,6 +1057,7 @@ pub(crate) struct Frame {
     pub(crate) fast_composition_starts: crate::fast::composition::SurfaceStarts,
     pub(crate) fast_composition_input: crate::fast::composition::SurfaceInput,
     pub(crate) hitboxes: Vec<Hitbox>,
+    pub(crate) scroll_hitbox_ranges: Vec<(GlobalElementId, Range<usize>)>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
@@ -1122,6 +1123,7 @@ impl Frame {
             fast_composition_starts: crate::fast::composition::SurfaceStarts::default(),
             fast_composition_input: crate::fast::composition::SurfaceInput::default(),
             hitboxes: Vec::new(),
+            scroll_hitbox_ranges: Vec::new(),
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
@@ -1156,6 +1158,7 @@ impl Frame {
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
         self.hitboxes.clear();
+        self.scroll_hitbox_ranges.clear();
         crate::fast::composition::SurfaceInput::clear(&mut self.fast_composition_input);
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
@@ -3635,6 +3638,7 @@ impl Window {
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear();
+        crate::fast::layers::hover_freeze::release_unhovered(self, cx);
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -3868,6 +3872,7 @@ impl Window {
         crate::fast::stats::FramePhaseTimes::end_prepaint(&mut self.fast_layout.phase_times);
         crate::fast::composition::finish_input(self);
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        crate::fast::layers::hover_freeze::refresh_frozen_hits_from_next(self);
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
@@ -4188,10 +4193,17 @@ impl Window {
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
         crate::fast::a11y::reuse_prepaint(self, &range);
+        let next_hitboxes_start = self.next_frame.hitboxes.len();
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
                 .cloned(),
+        );
+        crate::fast::layers::hover_freeze::copy_scroll_hitbox_ranges(
+            &self.rendered_frame.scroll_hitbox_ranges,
+            &mut self.next_frame.scroll_hitbox_ranges,
+            range.start.hitboxes_index..range.end.hitboxes_index,
+            next_hitboxes_start,
         );
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
@@ -5866,6 +5878,7 @@ impl Window {
             PlatformInput::MouseMove(mouse_move) => {
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
+                crate::fast::layers::hover_freeze::on_mouse_move(self, mouse_move.position);
                 PlatformInput::MouseMove(mouse_move)
             }
             PlatformInput::MouseDown(mouse_down) => {
@@ -5883,6 +5896,7 @@ impl Window {
             }
             PlatformInput::MouseExited(mouse_exited) => {
                 self.modifiers = mouse_exited.modifiers;
+                crate::fast::layers::hover_freeze::clear(self);
                 PlatformInput::MouseExited(mouse_exited)
             }
             PlatformInput::ModifiersChanged(modifiers_changed) => {
@@ -6188,6 +6202,7 @@ impl Window {
         let hit_test = self.rendered_frame.hit_test(self.mouse_position());
         if hit_test != self.mouse_hit_test {
             self.mouse_hit_test = hit_test;
+            crate::fast::layers::hover_freeze::refresh_frozen_hits_from_rendered(self);
             self.reset_cursor_style(cx);
         }
 

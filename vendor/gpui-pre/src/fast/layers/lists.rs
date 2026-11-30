@@ -611,6 +611,7 @@ struct RowSort {
 
 fn sort_rows(
     window: &Window,
+    id: &GlobalElementId,
     layer: &crate::fast::layers::Layer,
     mode: Mode,
     translation: Point<ScaledPixels>,
@@ -637,7 +638,7 @@ fn sort_rows(
         Mode::Extend => {
             // Only a row the list shows shows its hover; one it does not is
             // checked again before it shows.
-            let mut stale = stale_rows(window, layer, translation, viewport);
+            let mut stale = stale_rows(window, id, layer, translation, viewport);
             stale.retain(|row| visible.contains(row) && !leaving.contains(row));
             stale.extend(
                 rows.rows
@@ -678,6 +679,7 @@ fn sort_rows(
 /// missed.
 fn stale_rows(
     window: &Window,
+    id: &GlobalElementId,
     layer: &crate::fast::layers::Layer,
     translation: Point<ScaledPixels>,
     viewport: Bounds<Pixels>,
@@ -691,7 +693,7 @@ fn stale_rows(
     };
     let range = &record.prepaint_range;
     let rows_at = range.start.hitboxes_index..range.end.hitboxes_index;
-    let hit = foretold_hit_test(window, rows, rows_at, translation, viewport);
+    let hit = foretold_hit_test(window, id, rows, rows_at, translation, viewport);
     let hovered = |id: HitboxId| {
         window.captured_hitbox == Some(id) || (!window.last_input_was_keyboard() && hit.hovers(id))
     };
@@ -742,12 +744,13 @@ impl ForetoldHitTest {
 /// layer's content moved by `translation`, and clipped to `viewport`.
 fn foretold_hit_test(
     window: &Window,
+    id: &GlobalElementId,
     rows: &BTreeMap<usize, Row>,
     rows_at: Range<usize>,
     translation: Point<ScaledPixels>,
     viewport: Bounds<Pixels>,
 ) -> ForetoldHitTest {
-    if crate::fast::layers::hover_freeze::frozen(window) {
+    if crate::fast::layers::hover_freeze::is_container_frozen(window, id) {
         return ForetoldHitTest::default();
     }
     let position = window.mouse_position;
@@ -904,6 +907,7 @@ pub(crate) fn begin_uniform_list(
         leaving,
     } = sort_rows(
         window,
+        id,
         &window.fast_layers.layers[id],
         mode,
         translation,
@@ -1717,7 +1721,7 @@ fn frame_mut<'a>(window: &'a mut Window, id: &GlobalElementId) -> Option<&'a mut
 
 /// The id a `list` whose state `version` counts changes of has: the id of
 /// the elements around it, and its state.
-fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
+pub(crate) fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
     let mut path: Vec<ElementId> = window.element_id_stack.to_vec();
     path.push(ElementId::NamedInteger(
         LIST_ID_NAME.into(),
@@ -2240,6 +2244,7 @@ pub(crate) fn end_list(
         .unwrap_or_default();
     let sort = sort_rows(
         window,
+        &id,
         layer,
         mode,
         frame_translation,

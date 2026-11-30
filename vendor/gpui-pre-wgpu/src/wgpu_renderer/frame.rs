@@ -55,6 +55,7 @@ impl WgpuRendererCore {
             crate::fast::rounded_clip::bind_unmasked(&mut pass, self.resources());
 
             let mut clip_depth = 0usize;
+            let mut clip_bounds_stack: Vec<gpui::Bounds<gpui::ScaledPixels>> = Vec::new();
             for batch in scene.batches() {
                 match batch {
                     PrimitiveBatch::RoundedClips(range) => {
@@ -66,6 +67,7 @@ impl WgpuRendererCore {
                         for boundary in &scene.rounded_clips[range] {
                             if !boundary.begin {
                                 clip_depth -= 1;
+                                clip_bounds_stack.pop();
                             }
                             resources.backdrop.as_ref().unwrap().encode_clip(
                                 &resources.device,
@@ -75,6 +77,7 @@ impl WgpuRendererCore {
                             );
                             if boundary.begin {
                                 clip_depth += 1;
+                                clip_bounds_stack.push(boundary.bounds);
                             }
                         }
                         pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -100,12 +103,17 @@ impl WgpuRendererCore {
                         drop(pass);
                         let resources = self.resources();
                         let backdrop = resources.backdrop.as_ref().expect("backdrop capability");
+                        let source_clip = clip_bounds_stack
+                            .iter()
+                            .copied()
+                            .reduce(|acc, bounds| acc.intersect(&bounds));
                         for blur in &scene.backdrop_blurs[range] {
                             backdrop.encode(
                                 &resources.device,
                                 &mut encoder,
                                 blur,
                                 size,
+                                source_clip,
                                 (&resources.bind_group_layouts.fast_rounded_clip.unmasked, 0),
                             );
                         }

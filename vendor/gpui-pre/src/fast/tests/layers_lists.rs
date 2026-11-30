@@ -3045,9 +3045,13 @@ mod rows {
 
         impl Render for TextPage {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .child(div().w(px(40.)).h(px(40.)).cursor(CursorStyle::IBeam))
+                div().size_full().child(
+                    div()
+                        .id("text-scroller")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(div().w(px(40.)).h(px(400.)).cursor(CursorStyle::IBeam)),
+                )
             }
         }
 
@@ -3115,10 +3119,16 @@ mod rows {
                 let clicks = self.clicks.clone();
                 div().size_full().child(
                     div()
-                        .id("button")
-                        .w(px(40.))
-                        .h(px(40.))
-                        .on_click(move |_, _, _| *clicks.borrow_mut() += 1),
+                        .id("click-scroller")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .id("button")
+                                .w(px(40.))
+                                .h(px(400.))
+                                .on_click(move |_, _, _| *clicks.borrow_mut() += 1),
+                        ),
                 )
             }
         }

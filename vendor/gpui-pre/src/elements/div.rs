@@ -1752,10 +1752,13 @@ pub enum HoverListenerMode {
 }
 
 impl HoverListenerMode {
-    fn is_hovered(self, hitbox: &Hitbox, window: &Window) -> bool {
+    pub(crate) fn is_hovered(self, hitbox: &Hitbox, window: &Window) -> bool {
         match self {
             Self::InputModalityAware => hitbox.is_hovered(window),
-            Self::InputModalityIndependent => hitbox.id.is_hovered_ignoring_last_input(window),
+            Self::InputModalityIndependent => {
+                !crate::fast::layers::hover_freeze::is_drawing_frozen_hitbox(window, hitbox.id)
+                    && hitbox.id.is_hovered_ignoring_last_input(window)
+            }
         }
     }
 }
@@ -2421,9 +2424,27 @@ impl Interactivity {
                                 None
                             };
 
-                            let scroll_offset =
-                                self.clamp_scroll_position(bounds, &style, window, cx);
+                            let scroll_offset = self.clamp_scroll_position(
+                                global_id,
+                                bounds,
+                                &style,
+                                element_state.as_mut(),
+                                window,
+                                cx,
+                            );
+                            let child_hitboxes_start = window.next_frame.hitboxes.len();
                             let result = f(&style, scroll_offset, hitbox, window, cx);
+                            if self.scroll_offset.is_some()
+                                && let Some(id) = global_id
+                            {
+                                let child_hitboxes_end = window.next_frame.hitboxes.len();
+                                if child_hitboxes_end > child_hitboxes_start {
+                                    window
+                                        .next_frame
+                                        .scroll_hitbox_ranges
+                                        .push((id.clone(), child_hitboxes_start..child_hitboxes_end));
+                                }
+                            }
                             (result, element_state)
                         },
                     )
@@ -2463,8 +2484,10 @@ impl Interactivity {
 
     fn clamp_scroll_position(
         &self,
+        global_id: Option<&GlobalElementId>,
         bounds: Bounds<Pixels>,
         style: &Style,
+        element_state: Option<&mut InteractiveElementState>,
         window: &mut Window,
         _cx: &mut App,
     ) -> Point<Pixels> {
@@ -2520,7 +2543,20 @@ impl Interactivity {
                 scroll_handle_state.bounds = bounds;
             }
 
-            *scroll_offset
+            let clamped = *scroll_offset;
+            drop(scroll_offset);
+            if let Some(state) = element_state {
+                state.last_scroll_max = Some(scroll_max);
+                if let Some(prev) = state.last_scroll_offset
+                    && prev != clamped
+                    && let Some(id) = global_id
+                {
+                    crate::fast::layers::hover_freeze::note_container_scrolled(window, id);
+                }
+                state.last_scroll_offset = Some(clamped);
+            }
+
+            clamped
         } else {
             Point::default()
         }
@@ -2646,7 +2682,17 @@ impl Interactivity {
                                                 window,
                                                 cx,
                                             );
-                                            self.paint_scroll_listener(hitbox, &style, window, cx);
+                                            let scroll_max = element_state
+                                                .as_ref()
+                                                .and_then(|state| state.last_scroll_max);
+                                            self.paint_scroll_listener(
+                                                global_id,
+                                                hitbox,
+                                                &style,
+                                                scroll_max,
+                                                window,
+                                                cx,
+                                            );
                                         }
 
                                         self.paint_keyboard_listeners(window, cx);
@@ -3201,7 +3247,14 @@ impl Interactivity {
                     .pending_mouse_down
                     .get_or_insert_with(Default::default)
                     .clone();
-                let hover_listener = Rc::new(hover_listener);
+                let hover_listener = crate::fast::layers::hover_freeze::track_listener(
+                    window,
+                    &was_hovered,
+                    &has_mouse_down,
+                    hover_listener,
+                    hitbox,
+                    self.hover_listener_mode,
+                );
                 let hover_listener_state = was_hovered.clone();
                 let update_hover = move |is_hovered: bool, window: &mut Window, cx: &mut App| {
                     let mut was_hovered = hover_listener_state.borrow_mut();
@@ -3283,12 +3336,14 @@ impl Interactivity {
                 register_tooltip_mouse_handlers(
                     &active_tooltip,
                     self.tooltip_id,
+                    hitbox,
                     build_tooltip,
                     check_is_hovered,
                     check_is_hovered_during_prepaint,
                     long_press_tooltip_active,
                     self.tooltip_show_delay,
                     window,
+                    cx,
                 );
             }
 
@@ -3387,8 +3442,10 @@ impl Interactivity {
 
     fn paint_scroll_listener(
         &self,
+        global_id: Option<&GlobalElementId>,
         hitbox: &Hitbox,
         style: &Style,
+        scroll_max: Option<Point<Pixels>>,
         window: &mut Window,
         _cx: &mut App,
     ) {
@@ -3399,6 +3456,7 @@ impl Interactivity {
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
+            let container_id = global_id.cloned();
             let current_view = window.current_view();
             let subtrees = crate::fast::retained::enclosing_retained_subtrees(window);
             let fast_container = crate::fast::layers::invalidate::painted_container(window, self);
@@ -3444,7 +3502,14 @@ impl Interactivity {
                     }
                     scroll_offset.y += delta_y;
                     scroll_offset.x += delta_x;
+                    if let Some(scroll_max) = scroll_max {
+                        scroll_offset.x = scroll_offset.x.clamp(-scroll_max.x, px(0.));
+                        scroll_offset.y = scroll_offset.y.clamp(-scroll_max.y, px(0.));
+                    }
                     if *scroll_offset != old_scroll_offset {
+                        if let Some(id) = container_id.as_ref() {
+                            crate::fast::layers::hover_freeze::note_container_scrolled(window, id);
+                        }
                         crate::fast::retained::invalidate_retained_subtrees(window, &subtrees);
                         crate::fast::layers::invalidate::note_scrolled(window, &fast_container);
                         cx.notify(current_view);
@@ -3689,6 +3754,8 @@ pub struct InteractiveElementState {
     /// blur). `None` means no activation key is pending.
     pub(crate) pending_keyboard_down: Option<Rc<RefCell<Option<u64>>>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+    last_scroll_max: Option<Point<Pixels>>,
+    last_scroll_offset: Option<Point<Pixels>>,
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
@@ -3777,16 +3844,27 @@ pub(crate) fn set_tooltip_on_window(
     Some(window.set_tooltip(tooltip))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn register_tooltip_mouse_handlers(
     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
     tooltip_id: Option<TooltipId>,
+    hitbox: &Hitbox,
     build_tooltip: Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
     check_is_hovered: Rc<dyn Fn(&Window) -> bool>,
     check_is_hovered_during_prepaint: Rc<dyn Fn(&Window) -> bool>,
     long_press_tooltip_active: Rc<Cell<bool>>,
     show_delay: Option<Duration>,
     window: &mut Window,
+    cx: &mut App,
 ) {
+    if crate::fast::layers::hover_freeze::is_hitbox_frozen(window, hitbox.id)
+        && active_tooltip.borrow().is_some()
+    {
+        let active_tooltip = active_tooltip.clone();
+        window.defer(cx, move |window, _| {
+            clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+        });
+    }
     let current_view = window.current_view();
     let show_delay = show_delay.unwrap_or(DEFAULT_TOOLTIP_SHOW_DELAY);
 
@@ -3860,10 +3938,27 @@ pub(crate) fn register_tooltip_mouse_handlers(
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
-        move |_: &ScrollWheelEvent, _phase, window: &mut Window, _cx| {
-            if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
-                clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+        let hitbox = hitbox.clone();
+        move |_: &ScrollWheelEvent, phase, window: &mut Window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
             }
+            if tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+                return;
+            }
+            if !crate::fast::layers::hover_freeze::is_enabled(window) {
+                if hitbox.should_handle_scroll(window) {
+                    clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                }
+                return;
+            }
+            let active_tooltip = active_tooltip.clone();
+            let hitbox_id = hitbox.id;
+            window.defer(cx, move |window, _| {
+                if crate::fast::layers::hover_freeze::is_hitbox_frozen(window, hitbox_id) {
+                    clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                }
+            });
         }
     });
 }

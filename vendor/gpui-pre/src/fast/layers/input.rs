@@ -164,7 +164,7 @@ pub(crate) fn decide(window: &mut Window, id: &GlobalElementId, decision: Decisi
 /// position.
 pub(crate) fn before_dispatch(window: &mut Window, cx: &mut App, event: &PlatformInput) {
     if matches!(event, PlatformInput::ScrollWheel(_)) {
-        crate::fast::layers::hover_freeze::note_wheel(window, cx);
+        crate::fast::layers::hover_freeze::note_wheel_anchor(window);
     }
     crate::fast::layers::wheel::begin_dispatch(window, cx, event);
     if !COMPILED || window.fast_layers.layers.is_empty() {

@@ -241,6 +241,7 @@ struct ItemLayout {
 pub struct ListPrepaintState {
     hitbox: Hitbox,
     layout: LayoutItemsResponse,
+    list_id: GlobalElementId,
 }
 
 #[derive(Clone)]
@@ -918,6 +919,7 @@ impl StateInner {
 
     fn scroll(
         &mut self,
+        list_id: &GlobalElementId,
         scroll_top: &ListOffset,
         height: Pixels,
         delta: Point<Pixels>,
@@ -934,9 +936,9 @@ impl StateInner {
         let padding = self.last_padding.unwrap_or_default();
         let scroll_max =
             (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
-            .max(px(0.))
-            .min(scroll_max);
+        let old_scroll_top = self.scroll_top(scroll_top);
+        let new_scroll_top = (old_scroll_top - delta.y).max(px(0.)).min(scroll_max);
+        let moved = new_scroll_top != old_scroll_top;
 
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
             self.pending_scroll = None;
@@ -977,6 +979,9 @@ impl StateInner {
             );
         }
 
+        if moved {
+            crate::fast::layers::hover_freeze::note_container_scrolled(window, list_id);
+        }
         crate::fast::layers::invalidate::note_list_scrolled(window, &self.version, current_view);
         cx.notify(current_view);
     }
@@ -1643,6 +1648,8 @@ impl Element for List {
         let padding = style
             .padding
             .to_pixels(bounds.size.into(), window.rem_size());
+        let list_id = crate::fast::layers::lists::list_id(window, &state.version);
+        let child_hitboxes_start = window.next_frame.hitboxes.len();
         crate::fast::layers::lists::begin_list(window, cx, state, bounds);
         let layout =
             match state.prepaint_items(bounds, padding, true, &mut self.render_item, window, cx) {
@@ -1655,10 +1662,21 @@ impl Element for List {
                 }
             };
         crate::fast::layers::lists::end_list(window, cx, state, &mut self.render_item, bounds);
+        let child_hitboxes_end = window.next_frame.hitboxes.len();
+        if child_hitboxes_end > child_hitboxes_start {
+            window
+                .next_frame
+                .scroll_hitbox_ranges
+                .push((list_id.clone(), child_hitboxes_start..child_hitboxes_end));
+        }
 
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
-        ListPrepaintState { hitbox, layout }
+        ListPrepaintState {
+            hitbox,
+            layout,
+            list_id,
+        }
     }
 
     fn paint(
@@ -1679,6 +1697,7 @@ impl Element for List {
         // to prevent the list from scrolling. This matches the ordering of
         // div-based scroll containers.
         let list_state = self.state.clone();
+        let list_id = prepaint.list_id.clone();
         let height = bounds.size.height;
         let scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
@@ -1688,6 +1707,7 @@ impl Element for List {
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(
+                    &list_id,
                     &scroll_top,
                     height,
                     pixel_delta,
