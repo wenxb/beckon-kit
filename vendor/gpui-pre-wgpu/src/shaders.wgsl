@@ -1039,6 +1039,12 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         let element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
                                         shadow.element_corner_radii);
         alpha *= saturate(0.5 - element_distance);
+    } else if (all(shadow.element_bounds.size > vec2<f32>(0.0))) {
+        // Drop shadows stay outside the element rect so translucent/frosted surfaces
+        // are not darkened across their own interior.
+        let element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
+                                        shadow.element_corner_radii);
+        alpha *= saturate(element_distance + 0.5);
     }
 
     return blend_color(input.color, alpha);

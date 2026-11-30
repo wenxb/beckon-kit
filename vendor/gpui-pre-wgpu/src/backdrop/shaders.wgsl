@@ -7,6 +7,7 @@ struct Params {
     clip: vec4<f32>,
     corners: vec4<f32>,
     effect: vec4<f32>, // sigma, opacity, sRGB target, saturation
+    feather: vec4<f32>, // edge feather sigma in physical pixels, reserved x3
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -19,24 +20,10 @@ fn vs_fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f
     return vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
 }
 
-fn to_linear(value: vec3<f32>) -> vec3<f32> {
-    return select(pow((value + 0.055) / 1.055, vec3<f32>(2.4)), value / 12.92, value <= vec3<f32>(0.04045));
-}
-
-fn to_srgb(value: vec3<f32>) -> vec3<f32> {
-    let value_safe = max(value, vec3<f32>(0.0));
-    return select(1.055 * pow(value_safe, vec3<f32>(1.0 / 2.4)) - 0.055, value_safe * 12.92, value_safe <= vec3<f32>(0.0031308));
-}
-
 fn linear_pixel(coordinate: vec2<i32>) -> vec4<f32> {
-    let pixel = textureLoad(source, clamp(coordinate, vec2<i32>(0), vec2<i32>(params.extent) - 1), 0);
-    if (params.effect.z != 0.0) {
-        return pixel;
-    }
-    // Accumulated render-target colors are premultiplied. Decode straight RGB
-    // before filtering, avoiding dark edges around translucent content.
-    let straight = pixel.rgb / max(pixel.a, 0.00001);
-    return vec4<f32>(to_linear(clamp(straight, vec3<f32>(0.0), vec3<f32>(1.0))) * pixel.a, pixel.a);
+    // Filter directly in display sRGB space (matching W3C CSS / Skia `backdrop-filter: blur()`)
+    // so light-theme dark silhouettes stay legible and dark-theme highlights do not blow out.
+    return textureLoad(source, clamp(coordinate, vec2<i32>(0), vec2<i32>(params.extent) - 1), 0);
 }
 
 @fragment
@@ -96,6 +83,13 @@ fn filtered(position: vec2<f32>) -> vec4<f32> {
     return mix(upper, lower, fraction.y);
 }
 
+fn gaussian_cdf(z: f32) -> f32 {
+    // High-accuracy approximation of standard normal CDF Phi(z) matching SVG <feGaussianBlur>.
+    let s = clamp(z, -6.0, 6.0);
+    let k = 0.7978845608 * (s + 0.044715 * s * s * s);
+    return 0.5 * (1.0 + tanh(k));
+}
+
 fn coverage(position: vec2<f32>) -> f32 {
     let center = params.bounds.xy + params.bounds.zw * 0.5;
     let right = position.x > center.x;
@@ -105,6 +99,10 @@ fn coverage(position: vec2<f32>) -> f32 {
     let radius = select(top_radius, bottom_radius, bottom);
     let inset = abs(position - center) - params.bounds.zw * 0.5 + radius;
     let distance = length(max(inset, vec2<f32>(0.0))) + min(max(inset.x, inset.y), 0.0) - radius;
+    let feather = params.feather.x;
+    if (feather > 0.0) {
+        return gaussian_cdf(-distance / feather);
+    }
     return clamp(0.5 - distance, 0.0, 1.0);
 }
 
@@ -119,15 +117,20 @@ fn fs_composite(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
     }
     let original = textureLoad(snapshot, vec2<i32>(position.xy - params.origin), 0);
     var blurred = filtered(position.xy);
-    var straight = blurred.rgb / max(blurred.a, 0.00001);
+    let straight = blurred.rgb / max(blurred.a, 0.00001);
+    var final_rgb = straight;
     if (params.effect.w != 1.0) {
-        let luma = dot(straight, vec3<f32>(0.2126, 0.7152, 0.0722));
-        straight = clamp(mix(vec3<f32>(luma), straight, params.effect.w), vec3<f32>(0.0), vec3<f32>(1.0));
+        let luma = dot(final_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        final_rgb = clamp(mix(vec3<f32>(luma), final_rgb, params.effect.w), vec3<f32>(0.0), vec3<f32>(1.0));
     }
-    if (params.effect.z == 0.0) {
-        blurred = vec4<f32>(to_srgb(straight) * blurred.a, blurred.a);
-    } else if (params.effect.w != 1.0) {
-        blurred = vec4<f32>(straight * blurred.a, blurred.a);
+    if (original.a >= 0.999) {
+        // Keep opaque window pixels at full alpha so sampling across transparent CSD margins
+        // cannot punch holes or leak desktop windows behind frosted panels.
+        let resolved_rgb = select(original.rgb, final_rgb, blurred.a > 0.001);
+        return vec4<f32>(mix(original.rgb, resolved_rgb, amount), original.a);
+    }
+    if (params.effect.w != 1.0) {
+        blurred = vec4<f32>(final_rgb * blurred.a, blurred.a);
     }
     return mix(original, blurred, amount);
 }

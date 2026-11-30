@@ -193,7 +193,26 @@ pub(crate) fn paint_children(
 /// Explicit operation markers distinguish scope ownership even when a parent
 /// and its only child paint exactly the same primitive range. Markers change
 /// neither the bounds tree nor the primitive draw orders.
-pub(crate) fn record(scene: &mut Scene, operation: ClipOperation) {
+pub(crate) fn record(scene: &mut Scene, mut operation: ClipOperation) {
+    if let (ClipOperation::Begin(shape), Some((anchor, s))) = (&mut operation, scene.paint_scale) {
+        shape.bounds = Bounds {
+            origin: crate::point(
+                ScaledPixels(anchor.x.0 + (shape.bounds.origin.x.0 - anchor.x.0) * s),
+                ScaledPixels(anchor.y.0 + (shape.bounds.origin.y.0 - anchor.y.0) * s),
+            ),
+            size: size(
+                ScaledPixels(shape.bounds.size.width.0 * s),
+                ScaledPixels(shape.bounds.size.height.0 * s),
+            ),
+        };
+        let scale_sz = |sz: Size<ScaledPixels>| size(ScaledPixels(sz.width.0 * s), ScaledPixels(sz.height.0 * s));
+        shape.radii = Corners {
+            top_left: scale_sz(shape.radii.top_left),
+            top_right: scale_sz(shape.radii.top_right),
+            bottom_right: scale_sz(shape.radii.bottom_right),
+            bottom_left: scale_sz(shape.radii.bottom_left),
+        };
+    }
     scene.fast_rounded_clip.compiled = false;
     let index = scene.len();
     match operation {

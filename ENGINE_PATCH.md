@@ -37,6 +37,8 @@ Bezel 仅参考公开材质行为文档；`beckon-kit` 的组件、状态和新�
   原有 `App::open_window` 委托此入口，保持原签名。
 - `Window::set_window_min_size` 接收含 client inset 的逻辑尺寸；X11 转设备像素，
   Wayland 转为不含 inset 的 xdg geometry 尺寸。Kit 仅在 Linux 客户端动态协调此能力。
+- `Window::is_window_decoration_active` 在 Wayland 顶层窗口读取 `xdg_toplevel` 的
+  `activated` 状态，供客户区阴影使用。状态变化通过窗口外观通知传递，键盘焦点单独处理。
 - TestWindow 只记录移动、缩放、最小化、zoom、菜单、最小尺寸和 inset 请求，不伪造
   系统回复；测试显式注入 decoration / tiling / fullscreen / maximized 状态。
 - `Window::set_native_caption_buttons_visible` 在 macOS 主线程隐藏原生窗控，保留原生

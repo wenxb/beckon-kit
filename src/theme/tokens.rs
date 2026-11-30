@@ -116,7 +116,7 @@ impl Colors {
                 on_success: rgb(0xffffff).into(),
                 warning: rgb(0xa16207).into(),
                 focus: rgb(0x1d4ed8).into(),
-                shadow: rgb(0x09090b).opacity(0.08).into(),
+                shadow: rgb(0x09090b).opacity(0.22).into(),
                 highlight: rgb(0xffffff).opacity(0.8).into(),
             },
             Appearance::Dark => Self {
@@ -146,7 +146,7 @@ impl Colors {
                 on_success: rgb(0x092514).into(),
                 warning: rgb(0xfacc15).into(),
                 focus: rgb(0x60a5fa).into(),
-                shadow: rgb(0x000000).opacity(0.28).into(),
+                shadow: rgb(0x000000).opacity(0.56).into(),
                 highlight: rgb(0xffffff).opacity(0.10).into(),
             },
         }

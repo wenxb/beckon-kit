@@ -12,6 +12,7 @@ pub(super) struct Params {
     pub clip: [f32; 4],
     pub corners: [f32; 4],
     pub effect: [f32; 4],
+    pub feather: [f32; 4],
 }
 
 pub(super) struct Geometry {
@@ -25,9 +26,11 @@ pub(super) struct Geometry {
 impl Geometry {
     pub fn new(blur: &BackdropBlur, viewport: Size<DevicePixels>) -> Option<Self> {
         let sigma = blur.sigma.0;
+        let feather = blur.feather.0;
         let bounds = blur.bounds;
         let values = [
             sigma,
+            feather,
             blur.opacity,
             blur.saturation,
             bounds.origin.x.0,
@@ -37,6 +40,7 @@ impl Geometry {
         ];
         if values.iter().any(|value| !value.is_finite())
             || sigma <= 0.0
+            || !(0.0..=256.0).contains(&feather)
             || blur.opacity <= 0.0
             || !(0.0..=4.0).contains(&blur.saturation)
         {
@@ -49,7 +53,22 @@ impl Geometry {
                 ScaledPixels(viewport.height.0 as f32),
             ),
         );
-        let visible = bounds
+        let feather_reach = if feather > 0.0 {
+            (3.5 * feather).ceil()
+        } else {
+            0.0
+        };
+        let output_bounds = Bounds::new(
+            point(
+                bounds.origin.x - ScaledPixels(feather_reach),
+                bounds.origin.y - ScaledPixels(feather_reach),
+            ),
+            size(
+                bounds.size.width + ScaledPixels(feather_reach * 2.0),
+                bounds.size.height + ScaledPixels(feather_reach * 2.0),
+            ),
+        );
+        let visible = output_bounds
             .intersect(&blur.content_mask.bounds)
             .intersect(&viewport_bounds);
         if visible.is_empty() {
@@ -102,6 +121,7 @@ impl Geometry {
                     corners.bottom_left.0,
                 ],
                 effect: [sigma, blur.opacity.clamp(0.0, 1.0), 0.0, blur.saturation],
+                feather: [feather, 0.0, 0.0, 0.0],
             },
             origin: [left, top],
             extent,

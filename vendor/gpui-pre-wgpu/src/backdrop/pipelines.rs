@@ -12,6 +12,7 @@ pub(super) fn new(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     fast_clip_layout: &wgpu::BindGroupLayout,
+    color_layout: &wgpu::BindGroupLayout,
 ) -> Pipelines {
     let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
         binding,
@@ -55,10 +56,6 @@ pub(super) fn new(
         label: Some("backdrop_shaders"),
         source: wgpu::ShaderSource::Wgsl(module_source.into()),
     });
-    let present_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("backdrop_present_shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("present.wgsl").into()),
-    });
     let pipeline = |label,
                     vertex,
                     fragment,
@@ -100,7 +97,6 @@ pub(super) fn new(
     };
     let filter_layouts = [Some(&layout)];
     let composite_layouts = [Some(&layout), Some(fast_clip_layout)];
-    let present_layouts = [Some(&present_layout)];
     Pipelines {
         downsample: pipeline(
             "backdrop_downsample",
@@ -134,13 +130,11 @@ pub(super) fn new(
             &composite_layouts,
             &module,
         ),
-        present: pipeline(
-            "backdrop_present",
-            "vs_fullscreen",
-            "fs_present",
+        present: crate::display_color::create_present_pipeline(
+            device,
             format,
-            &present_layouts,
-            &present_module,
+            &present_layout,
+            color_layout,
         ),
         layout,
         present_layout,

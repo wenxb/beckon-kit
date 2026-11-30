@@ -360,3 +360,87 @@ fn word_deletion_and_multiline_placeholders_do_not_break_the_editor(cx: &mut gpu
     support::frame(cx, window);
     assert_eq!(input.read_with(cx, |field, _| field.value().to_owned()), "");
 }
+
+#[gpui::test]
+fn ancestor_text_styles_propagate_into_text_field_until_overridden_by_self_style(
+    cx: &mut gpui::TestAppContext,
+) {
+    struct StyledHost {
+        input: Entity<TextField>,
+    }
+
+    impl Render for StyledHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Root::new("root").child(
+                div()
+                    .p(px(20.0))
+                    .w(px(260.0))
+                    .text_size(px(10.0))
+                    .line_height(px(12.0))
+                    .child(self.input.clone()),
+            )
+        }
+    }
+
+    let (default_window, _, default_input) = fixture(cx);
+    default_input.update(cx, |field, cx| field.set_value("abcd", cx));
+    support::frame(cx, default_window);
+    let default_bounds = support::with_window(cx, default_window, |window, cx| {
+        default_input.update(cx, |field, cx| {
+            field
+                .bounds_for_range(0..4, Default::default(), window, cx)
+                .unwrap()
+        })
+    });
+
+    let styled_window = support::open(cx, |_, cx| StyledHost {
+        input: cx.new(|cx| {
+            let mut field = TextField::new("styled-input", "Search", cx);
+            field.set_variant(beckon_kit::components::TextFieldVariant::Plain, cx);
+            field.set_value("abcd", cx);
+            field
+        }),
+    });
+    let styled_input = styled_window
+        .root(cx)
+        .unwrap()
+        .read_with(cx, |host, _| host.input.clone());
+    support::frame(cx, styled_window.into());
+
+    for variant in [
+        beckon_kit::components::TextFieldVariant::Plain,
+        beckon_kit::components::TextFieldVariant::Outline,
+    ] {
+        styled_input.update(cx, |field, cx| field.set_variant(variant, cx));
+        support::frame(cx, styled_window.into());
+        let bounds = support::with_window(cx, styled_window.into(), |window, cx| {
+            styled_input.update(cx, |field, cx| {
+                field
+                    .bounds_for_range(0..4, Default::default(), window, cx)
+                    .unwrap()
+            })
+        });
+        assert_eq!(bounds.size.height, px(12.0));
+        assert!(bounds.size.height < default_bounds.size.height);
+        assert!(bounds.size.width < default_bounds.size.width);
+    }
+
+    styled_input.update(cx, |field, cx| {
+        field.set_style(
+            gpui::StyleRefinement::default()
+                .text_size(px(18.0))
+                .line_height(px(22.0)),
+            cx,
+        );
+    });
+    support::frame(cx, styled_window.into());
+    let overridden_bounds = support::with_window(cx, styled_window.into(), |window, cx| {
+        styled_input.update(cx, |field, cx| {
+            field
+                .bounds_for_range(0..4, Default::default(), window, cx)
+                .unwrap()
+        })
+    });
+    assert_eq!(overridden_bounds.size.height, px(22.0));
+    assert!(overridden_bounds.size.width > default_bounds.size.width);
+}

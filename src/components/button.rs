@@ -55,6 +55,7 @@ pub struct Button {
     disabled: bool,
     busy: bool,
     leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
     content: Option<AnyElement>,
     icon_only: bool,
     tooltip: bool,
@@ -76,6 +77,7 @@ impl Button {
             disabled: false,
             busy: false,
             leading: None,
+            trailing: None,
             content: None,
             icon_only: false,
             tooltip: true,
@@ -146,6 +148,11 @@ impl Button {
 
     pub fn leading(mut self, leading: impl IntoElement) -> Self {
         self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
         self
     }
 
@@ -389,6 +396,9 @@ impl RenderOnce for Button {
             element = element.child(super::surface::Layered::new(
                 div().min_w_0().truncate().child(self.label),
             ));
+        }
+        if let Some(trailing) = self.trailing {
+            element = element.child(super::surface::Layered::new(trailing));
         }
         Semantic::new(element)
             .disabled(self.disabled)

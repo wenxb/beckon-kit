@@ -49,9 +49,11 @@ use super::{
 };
 
 use crate::linux::{
-    DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
-    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
-    log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
+    DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb,
+    color_profile::{ColorProfileEventSource, DisplayIccProfiles},
+    cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
+    keystroke_from_xkb, keystroke_underlying_dead_key, log_cursor_icon_warning, modifiers_from_xkb,
+    new_xkb_context, open_uri_internal,
     platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
     reveal_path_internal,
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
@@ -239,6 +241,23 @@ pub struct X11ClientState {
     pub(crate) clipboard: Clipboard,
     pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Xdnd,
+    x11_icc_profile: Option<Option<std::sync::Arc<gpui_wgpu::DisplayColorLut>>>,
+    display_icc: DisplayIccProfiles,
+}
+
+impl X11ClientState {
+    fn effective_display_lut(&self) -> Option<std::sync::Arc<gpui_wgpu::DisplayColorLut>> {
+        if let Some(lut) = &self.x11_icc_profile {
+            return lut.clone();
+        }
+        if self.display_icc == DisplayIccProfiles::default() {
+            return None;
+        }
+        let root = self.xcb_connection.setup().roots[self.x_root_index].root;
+        let output_name = primary_randr_output_name(&self.xcb_connection, root);
+        self.display_icc
+            .match_output(output_name.as_deref(), None, None)
+    }
 }
 
 #[derive(Clone)]
@@ -487,6 +506,26 @@ impl X11Connection {
 
         let screen = &xcb_connection.setup().roots[x_root_index];
         let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
+        let root = screen.root;
+        if let Some(attrs) = xcb_connection
+            .get_window_attributes(root)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+        {
+            let mask = attrs.your_event_mask | xproto::EventMask::PROPERTY_CHANGE;
+            check_reply(
+                || "Failed to subscribe to X11 root property changes",
+                xcb_connection.change_window_attributes(
+                    root,
+                    &ChangeWindowAttributesAux {
+                        event_mask: Some(mask),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .log_err();
+        }
+        let x11_icc_profile = read_x11_icc_profile(&xcb_connection, root, atoms._ICC_PROFILE);
 
         let xcb_connection = Rc::new(xcb_connection);
 
@@ -554,6 +593,8 @@ impl X11Connection {
                 clipboard,
                 clipboard_item: None,
                 xdnd_state: Xdnd::default(),
+                x11_icc_profile,
+                display_icc: DisplayIccProfiles::default(),
             })
         })));
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -629,6 +670,30 @@ impl X11Client {
                 }
             })
             .map_err(|err| anyhow!("Failed to initialize XDP event source: {err:?}"))?;
+        self.0.borrow_mut().registrations.push(token);
+
+        let token = handle
+            .insert_source(ColorProfileEventSource::new(&background_executor), {
+                let this = this.clone();
+                move |profiles, _, _| {
+                    let Some(client) = this.get_client() else {
+                        return;
+                    };
+                    let changed = {
+                        let mut state = client.0.borrow_mut();
+                        if state.display_icc == profiles {
+                            false
+                        } else {
+                            state.display_icc = profiles;
+                            true
+                        }
+                    };
+                    if changed {
+                        client.apply_display_color_to_windows();
+                    }
+                }
+            })
+            .map_err(|err| anyhow!("Failed to initialize color profile event source: {err:?}"))?;
         self.0.borrow_mut().registrations.push(token);
 
         // Runnables' requests can read events into xcb's queue, where they don't wake the loop.
@@ -1055,11 +1120,26 @@ impl X11Client {
                     .log_err();
             }
             Event::PropertyNotify(event) => {
-                let window = self.get_window(event.window)?;
-                window
-                    .property_notify(event)
-                    .context("X11: Failed to handle property notify")
-                    .log_err();
+                let is_root_icc = {
+                    let state = self.0.borrow();
+                    let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+                    event.window == root && event.atom == state.atoms._ICC_PROFILE
+                };
+                if is_root_icc {
+                    let x11_profile = {
+                        let state = self.0.borrow();
+                        let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+                        read_x11_icc_profile(&state.xcb_connection, root, state.atoms._ICC_PROFILE)
+                    };
+                    self.0.borrow_mut().x11_icc_profile = x11_profile;
+                    self.apply_display_color_to_windows();
+                } else {
+                    let window = self.get_window(event.window)?;
+                    window
+                        .property_notify(event)
+                        .context("X11: Failed to handle property notify")
+                        .log_err();
+                }
             }
             Event::FocusIn(event) => {
                 let window = self.get_window(event.event)?;
@@ -1718,6 +1798,29 @@ impl X11Client {
         gpui::scap_screen_capture::scap_screen_sources(&foreground_executor)
     }
 
+    fn apply_display_color_to_windows(&self) {
+        let (lut, windows) = {
+            let state = self.0.borrow();
+            let lut = state.effective_display_lut();
+            let windows = state
+                .windows
+                .values()
+                .map(|w| (w.is_mapped, w.window.clone()))
+                .collect::<Vec<_>>();
+            (lut, windows)
+        };
+        for (is_mapped, window) in windows {
+            if window.set_display_color_lut(lut.clone()) && is_mapped {
+                window.refresh(RequestFrameOptions {
+                    require_presentation: true,
+                    force_render: true,
+                    signal_at: None,
+                    signal_source: FrameRequestSource::NativeCallback,
+                });
+            }
+        }
+    }
+
     pub(crate) fn open_window(
         &self,
         handle: AnyWindowHandle,
@@ -1775,6 +1878,9 @@ impl X11Client {
         )
         .log_err();
         xcb_flush(&state.xcb_connection);
+        window
+            .0
+            .set_display_color_lut(state.effective_display_lut());
 
         let window_ref = WindowRef {
             window: window.0.clone(),
@@ -2122,6 +2228,9 @@ impl X11ClientState {
     }
 
     fn get_cursor_icon(&mut self, style: CursorStyle) -> Option<xproto::Cursor> {
+        if style == CursorStyle::None {
+            return self.get_or_create_invisible_cursor();
+        }
         if let Some(cursor) = self.cursor_cache.get(&style) {
             return *cursor;
         }
@@ -2761,6 +2870,36 @@ fn get_randr_scale_factor(connection: &XCBConnection, screen_index: usize) -> Op
     }
 
     fallback_scale
+}
+
+fn read_x11_icc_profile(
+    xcb: &XCBConnection,
+    root: xproto::Window,
+    atom: xproto::Atom,
+) -> Option<Option<std::sync::Arc<gpui_wgpu::DisplayColorLut>>> {
+    let reply = xcb
+        .get_property(false, root, atom, xproto::AtomEnum::ANY, 0, 1024 * 1024)
+        .ok()?
+        .reply()
+        .ok()?;
+    if reply.format != 8 || reply.value.is_empty() {
+        return None;
+    }
+    Some(gpui_wgpu::DisplayColorLut::from_icc_profile(&reply.value).map(std::sync::Arc::new))
+}
+
+fn primary_randr_output_name(xcb: &XCBConnection, root: xproto::Window) -> Option<String> {
+    let primary = xcb.randr_get_output_primary(root).ok()?.reply().ok()?;
+    if primary.output == 0 {
+        return None;
+    }
+    let info = xcb
+        .randr_get_output_info(primary.output, x11rb::CURRENT_TIME)
+        .ok()?
+        .reply()
+        .ok()?;
+    let name = String::from_utf8_lossy(&info.name).trim().to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 fn legacy_get_randr_scale_factor(connection: &XCBConnection, root: u32) -> Option<f32> {

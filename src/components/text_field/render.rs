@@ -18,7 +18,8 @@ impl Render for TextField {
         let enabled = !self.disabled;
         let mut text_style = window.text_style().clone();
         let multiline = self.buffer.multiline();
-        text_style.refine(&theme.text_style());
+        // Root / ThemeScope already seed window.text_style(); re-applying theme.text_style() here
+        // would overwrite ancestor .font_family(), .text_size(), and .text_color() overrides.
         text_style.refine(&self.style.text);
         let ink = if enabled {
             text_style.color

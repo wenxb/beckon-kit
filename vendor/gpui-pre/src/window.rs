@@ -3039,6 +3039,14 @@ impl Window {
         self.active.get()
     }
 
+    /// Returns whether to draw active window decorations. This can stay true during
+    /// a compositor grab, when the window temporarily stops receiving key events.
+    pub fn is_window_decoration_active(&self) -> bool {
+        self.platform_window
+            .is_decoration_active()
+            .unwrap_or_else(|| self.is_window_active())
+    }
+
     /// Returns whether this window is considered to be the window
     /// that currently owns the mouse cursor.
     /// On mac, this is equivalent to `is_window_active`.
@@ -4427,6 +4435,41 @@ impl Window {
         self.element_opacity = previous_opacity * opacity;
         let result = f(self);
         self.element_opacity = previous_opacity;
+        result
+    }
+
+    /// Paint child primitives scaled isotropically around `anchor` without altering layout or triggering text reflow.
+    pub fn with_paint_scale<R>(
+        &mut self,
+        scale: f32,
+        anchor: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        if !scale.is_finite() || (scale - 1.0).abs() < 0.0005 {
+            return f(self);
+        }
+        let anchor_sp = anchor.scale(self.scale_factor());
+        let prev = self.next_frame.scene.paint_scale;
+        let next = match prev {
+            Some((pa, ps)) => {
+                let cs = ps * scale;
+                let denom = 1.0 - cs;
+                let ca = if denom.abs() > 1e-4 {
+                    point(
+                        ScaledPixels((pa.x.0 * (1.0 - ps) + anchor_sp.x.0 * (1.0 - scale) * ps) / denom),
+                        ScaledPixels((pa.y.0 * (1.0 - ps) + anchor_sp.y.0 * (1.0 - scale) * ps) / denom),
+                    )
+                } else {
+                    anchor_sp
+                };
+                (ca, cs)
+            }
+            None => (anchor_sp, scale),
+        };
+        self.next_frame.scene.paint_scale = Some(next);
+        let result = f(self);
+        self.next_frame.scene.paint_scale = prev;
         result
     }
 

@@ -12,6 +12,8 @@ pub(crate) mod wayland;
 mod x11;
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
+mod color_profile;
+#[cfg(any(feature = "wayland", feature = "x11"))]
 mod xdg_desktop_portal;
 
 pub use dispatcher::*;

@@ -16,13 +16,24 @@ pub struct FrameGeometry {
 }
 
 pub(crate) fn normal_inset(style: &ClientFrame, resizable: bool) -> Pixels {
+    let outer_border = if style.outer_border_color.a > 0.0 {
+        style.outer_border_width
+    } else {
+        px(0.0)
+    };
     style
         .shadows
         .iter()
-        .fold(if resizable { px(6.0) } else { px(0.0) }, |inset, s| {
-            inset
-                .max(s.blur_radius * 3.0 + s.spread_radius + s.offset.x.abs().max(s.offset.y.abs()))
-        })
+        .fold(
+            (if resizable { px(6.0) } else { px(0.0) }).max(outer_border),
+            |inset, s| {
+                inset.max(
+                    s.blur_radius * 3.0
+                        + s.spread_radius
+                        + s.offset.x.abs().max(s.offset.y.abs()),
+                )
+            },
+        )
         .max(px(0.0))
 }
 

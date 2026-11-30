@@ -1242,6 +1242,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Requests that the operating system draw attention to this window.
     fn request_attention(&self) {}
     fn is_active(&self) -> bool;
+    /// The window manager's activation state for decorations, when available separately from key focus.
+    fn is_decoration_active(&self) -> Option<bool> {
+        None
+    }
     /// The current [`WindowVisibility`]. Read once when the window is created;
     /// afterwards changes arrive through [`Self::on_visibility_change`].
     fn visibility(&self) -> WindowVisibility;
@@ -1704,7 +1708,7 @@ impl PlatformTextSystem for NoopTextSystem {
             font_size,
             width: position,
             ascent: font_size * (metrics.ascent / metrics.units_per_em as f32),
-            descent: font_size * (metrics.descent / metrics.units_per_em as f32),
+            descent: font_size * (-metrics.descent / metrics.units_per_em as f32),
             runs,
             len: text.len(),
         }
@@ -3023,6 +3027,10 @@ pub enum CursorStyle {
     /// A cursor indicating that the operation will result in a context menu
     /// corresponds to the CSS cursor value `context-menu`
     ContextualMenu,
+
+    /// A hidden cursor
+    /// corresponds to the CSS cursor value `none`
+    None,
 }
 
 /// A clipboard item that should be copied to the clipboard

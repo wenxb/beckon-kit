@@ -57,13 +57,18 @@ struct Scratch {
 pub(crate) struct BackdropRenderer {
     pipelines: Option<pipelines::Pipelines>,
     format: wgpu::TextureFormat,
+    color_layout: wgpu::BindGroupLayout,
     scene: Option<Target>,
     scratch: Option<Scratch>,
     clip: Option<clip::ClipRenderer>,
 }
 
 impl BackdropRenderer {
-    pub fn new(context: &crate::WgpuContext, format: wgpu::TextureFormat) -> Option<Self> {
+    pub fn new(
+        context: &crate::WgpuContext,
+        format: wgpu::TextureFormat,
+        color_layout: wgpu::BindGroupLayout,
+    ) -> Option<Self> {
         let required = wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC
@@ -80,6 +85,7 @@ impl BackdropRenderer {
         Some(Self {
             pipelines: None,
             format,
+            color_layout,
             scene: None,
             scratch: None,
             clip: None,
@@ -101,8 +107,9 @@ impl BackdropRenderer {
         fast_clip_layout: &wgpu::BindGroupLayout,
     ) {
         // Windows with no glass keep the original renderer's startup cost.
-        self.pipelines
-            .get_or_insert_with(|| pipelines::new(device, self.format, fast_clip_layout));
+        self.pipelines.get_or_insert_with(|| {
+            pipelines::new(device, self.format, fast_clip_layout, &self.color_layout)
+        });
         let extent = [size.width.0 as u32, size.height.0 as u32];
         let same_size = self.scene.as_ref().is_some_and(|target| {
             target.texture.width() == extent[0] && target.texture.height() == extent[1]
@@ -289,6 +296,7 @@ impl BackdropRenderer {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        color_bind_group: &wgpu::BindGroup,
         frame: &wgpu::TextureView,
     ) {
         let scene = self.scene.as_ref().expect("prepared backdrop scene");
@@ -296,18 +304,16 @@ impl BackdropRenderer {
             .pipelines
             .as_ref()
             .expect("prepared backdrop pipelines");
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("backdrop_present_bindings"),
-            layout: &pipelines.present_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&scene.view),
-            }],
-        });
-        let mut pass = render_pass(encoder, frame, "backdrop_present", true);
-        pass.set_pipeline(&pipelines.present);
-        pass.set_bind_group(0, &bindings, &[]);
-        pass.draw(0..3, 0..1);
+        crate::display_color::present_textured_scene(
+            device,
+            encoder,
+            &pipelines.present,
+            &pipelines.present_layout,
+            &scene.view,
+            color_bind_group,
+            frame,
+            "backdrop_present",
+        );
     }
 }
 
@@ -338,4 +344,4 @@ fn render_pass<'a>(
 }
 
 // Keep the CPU and shader record layouts aligned without unsafe casts.
-const _: () = assert!(std::mem::size_of::<Params>() == 96);
+const _: () = assert!(std::mem::size_of::<Params>() == 112);

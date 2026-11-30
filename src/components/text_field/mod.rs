@@ -149,6 +149,38 @@ impl TextField {
         self.buffer.selection_utf16()
     }
 
+    pub fn selected_text(&self) -> Option<String> {
+        let sel = self.buffer.selection();
+        (!sel.is_empty()).then(|| self.buffer.text()[sel].to_owned())
+    }
+
+    pub fn cut_selection(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if self.disabled || self.read_only {
+            return None;
+        }
+        let sel = self.buffer.selection();
+        if sel.is_empty() {
+            return None;
+        }
+        let text = self.buffer.text()[sel].to_owned();
+        if self.buffer.replace(None, "") {
+            self.changed(cx);
+        }
+        Some(text)
+    }
+
+    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.disabled || self.read_only {
+            return false;
+        }
+        if self.buffer.replace(None, text) {
+            self.changed(cx);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Programmatic replacement clears history and does not emit an input event.
     pub fn set_value(&mut self, value: impl AsRef<str>, cx: &mut Context<Self>) {
         self.buffer.set_text(value.as_ref());

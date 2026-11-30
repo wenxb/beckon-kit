@@ -303,6 +303,8 @@ fn hash_primitive(primitive: &Primitive, tile: &Bounds<ScaledPixels>, hasher: &m
             hasher.write_u8(8);
             hash_bounds(&blur.bounds, hasher);
             hash_mask(&blur.content_mask, tile, hasher);
+            hash_f32(blur.sigma.0, hasher);
+            hash_f32(blur.feather.0, hasher);
         }
     }
 }

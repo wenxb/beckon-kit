@@ -84,6 +84,7 @@ x11rb::atom_manager! {
         _GTK_FRAME_EXTENTS,
         _GTK_EDGE_CONSTRAINTS,
         _NET_CLIENT_LIST_STACKING,
+        _ICC_PROFILE,
     }
 }
 
@@ -1174,6 +1175,17 @@ impl X11WindowStatePtr {
     pub fn is_blocked(&self) -> bool {
         let state = self.state.borrow();
         !state.children.is_empty()
+    }
+
+    pub(crate) fn set_display_color_lut(
+        &self,
+        lut: Option<std::sync::Arc<gpui_wgpu::DisplayColorLut>>,
+    ) -> bool {
+        self.state
+            .borrow_mut()
+            .renderer
+            .as_mut()
+            .is_some_and(|renderer| renderer.set_display_color_lut(lut))
     }
 
     pub fn close(&self) {

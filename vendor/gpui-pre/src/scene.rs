@@ -57,6 +57,7 @@ pub struct Scene {
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
     pub layers: crate::fast::layers::scene::SceneLayers,
+    pub(crate) paint_scale: Option<(crate::Point<ScaledPixels>, f32)>,
 }
 
 #[expect(missing_docs)]
@@ -79,6 +80,7 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         crate::fast::layers::scene::SceneLayers::clear(&mut self.layers);
+        self.paint_scale = None;
     }
 
     pub fn len(&self) -> usize {
@@ -117,9 +119,21 @@ impl Scene {
         force_barrier: bool,
     ) {
         let mut primitive = primitive.into();
-        let clipped_bounds = primitive
-            .bounds()
-            .intersect(&primitive.content_mask().bounds);
+        if let Some((anchor, scale)) = self.paint_scale {
+            scale_primitive(&mut primitive, anchor, scale);
+        }
+        let effective_bounds = match &primitive {
+            Primitive::MonochromeSprite(sprite) => crate::fast::layers::scene::transformed_bounds(
+                sprite.bounds,
+                &sprite.transformation,
+            ),
+            Primitive::SubpixelSprite(sprite) => crate::fast::layers::scene::transformed_bounds(
+                sprite.bounds,
+                &sprite.transformation,
+            ),
+            _ => *primitive.bounds(),
+        };
+        let clipped_bounds = effective_bounds.intersect(&primitive.content_mask().bounds);
 
         if clipped_bounds.is_empty() {
             return;
@@ -503,6 +517,118 @@ impl Primitive {
             Primitive::SubpixelSprite(sprite) => &sprite.content_mask,
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
+        }
+    }
+}
+
+fn scale_point(
+    pt: crate::Point<ScaledPixels>,
+    anchor: crate::Point<ScaledPixels>,
+    s: f32,
+) -> crate::Point<ScaledPixels> {
+    crate::point(
+        ScaledPixels(anchor.x.0 + (pt.x.0 - anchor.x.0) * s),
+        ScaledPixels(anchor.y.0 + (pt.y.0 - anchor.y.0) * s),
+    )
+}
+
+fn scale_bounds(
+    bounds: Bounds<ScaledPixels>,
+    anchor: crate::Point<ScaledPixels>,
+    s: f32,
+) -> Bounds<ScaledPixels> {
+    Bounds {
+        origin: scale_point(bounds.origin, anchor, s),
+        size: crate::size(
+            ScaledPixels(bounds.size.width.0 * s),
+            ScaledPixels(bounds.size.height.0 * s),
+        ),
+    }
+}
+
+fn scale_corners(c: crate::Corners<ScaledPixels>, s: f32) -> crate::Corners<ScaledPixels> {
+    crate::Corners {
+        top_left: ScaledPixels(c.top_left.0 * s),
+        top_right: ScaledPixels(c.top_right.0 * s),
+        bottom_right: ScaledPixels(c.bottom_right.0 * s),
+        bottom_left: ScaledPixels(c.bottom_left.0 * s),
+    }
+}
+
+fn scale_edges(e: crate::Edges<ScaledPixels>, s: f32) -> crate::Edges<ScaledPixels> {
+    crate::Edges {
+        top: ScaledPixels(e.top.0 * s),
+        right: ScaledPixels(e.right.0 * s),
+        bottom: ScaledPixels(e.bottom.0 * s),
+        left: ScaledPixels(e.left.0 * s),
+    }
+}
+
+fn scale_primitive(
+    primitive: &mut Primitive,
+    anchor: crate::Point<ScaledPixels>,
+    s: f32,
+) {
+    if (s - 1.0).abs() <= 1e-4 {
+        return;
+    }
+    let scale_matrix = TransformationMatrix {
+        rotation_scale: [[s, 0.0], [0.0, s]],
+        translation: [anchor.x.0 * (1.0 - s), anchor.y.0 * (1.0 - s)],
+    };
+    match primitive {
+        Primitive::BackdropBlur(blur) => {
+            blur.bounds = scale_bounds(blur.bounds, anchor, s);
+            blur.content_mask.bounds = scale_bounds(blur.content_mask.bounds, anchor, s);
+            blur.corner_radii = scale_corners(blur.corner_radii, s);
+            blur.sigma = ScaledPixels(blur.sigma.0 * s);
+            blur.feather = ScaledPixels(blur.feather.0 * s);
+        }
+        Primitive::Shadow(shadow) => {
+            shadow.bounds = scale_bounds(shadow.bounds, anchor, s);
+            shadow.element_bounds = scale_bounds(shadow.element_bounds, anchor, s);
+            shadow.content_mask.bounds = scale_bounds(shadow.content_mask.bounds, anchor, s);
+            shadow.corner_radii = scale_corners(shadow.corner_radii, s);
+            shadow.element_corner_radii = scale_corners(shadow.element_corner_radii, s);
+            shadow.blur_radius = ScaledPixels(shadow.blur_radius.0 * s);
+        }
+        Primitive::Quad(quad) => {
+            quad.bounds = scale_bounds(quad.bounds, anchor, s);
+            quad.content_mask.bounds = scale_bounds(quad.content_mask.bounds, anchor, s);
+            quad.corner_radii = scale_corners(quad.corner_radii, s);
+            quad.border_widths = scale_edges(quad.border_widths, s);
+        }
+        Primitive::Path(path) => {
+            path.bounds = scale_bounds(path.bounds, anchor, s);
+            path.content_mask.bounds = scale_bounds(path.content_mask.bounds, anchor, s);
+            for v in &mut path.vertices {
+                v.xy_position = scale_point(v.xy_position, anchor, s);
+                if !v.content_mask.bounds.is_empty() {
+                    v.content_mask.bounds = scale_bounds(v.content_mask.bounds, anchor, s);
+                }
+            }
+        }
+        Primitive::Underline(underline) => {
+            underline.bounds = scale_bounds(underline.bounds, anchor, s);
+            underline.content_mask.bounds = scale_bounds(underline.content_mask.bounds, anchor, s);
+            underline.thickness = ScaledPixels(underline.thickness.0 * s);
+        }
+        Primitive::MonochromeSprite(sprite) => {
+            sprite.content_mask.bounds = scale_bounds(sprite.content_mask.bounds, anchor, s);
+            sprite.transformation = scale_matrix.compose(sprite.transformation);
+        }
+        Primitive::SubpixelSprite(sprite) => {
+            sprite.content_mask.bounds = scale_bounds(sprite.content_mask.bounds, anchor, s);
+            sprite.transformation = scale_matrix.compose(sprite.transformation);
+        }
+        Primitive::PolychromeSprite(sprite) => {
+            sprite.bounds = scale_bounds(sprite.bounds, anchor, s);
+            sprite.content_mask.bounds = scale_bounds(sprite.content_mask.bounds, anchor, s);
+            sprite.corner_radii = scale_corners(sprite.corner_radii, s);
+        }
+        Primitive::Surface(surface) => {
+            surface.bounds = scale_bounds(surface.bounds, anchor, s);
+            surface.content_mask.bounds = scale_bounds(surface.content_mask.bounds, anchor, s);
         }
     }
 }

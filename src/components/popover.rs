@@ -51,10 +51,16 @@ pub struct Popover {
     material: Material,
     backdrop: Option<Rc<dyn Backdrop>>,
     focus: Option<FocusHandle>,
+    auto_focus: bool,
     restore_focus: bool,
     dismiss_on_escape: bool,
     dismiss_on_outside_click: bool,
     ignore_trigger_on_outside_click: bool,
+    keep_mounted: bool,
+    use_default_surface: bool,
+    extra_toggle_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
+    extra_inside_bounds: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+    panel_bounds_sink: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
     on_close: Option<CloseHandler>,
     children: Vec<AnyElement>,
     style: StyleRefinement,
@@ -72,10 +78,16 @@ impl Popover {
             material: Material::Solid,
             backdrop: None,
             focus: None,
+            auto_focus: true,
             restore_focus: true,
             dismiss_on_escape: true,
             dismiss_on_outside_click: true,
             ignore_trigger_on_outside_click: true,
+            keep_mounted: false,
+            use_default_surface: true,
+            extra_toggle_bounds: None,
+            extra_inside_bounds: None,
+            panel_bounds_sink: None,
             on_close: None,
             children: Vec::new(),
             style: StyleRefinement::default(),
@@ -151,6 +163,42 @@ impl Popover {
         self
     }
 
+    /// Control whether opening the popover automatically moves focus into its panel.
+    pub fn auto_focus(mut self, enabled: bool) -> Self {
+        self.auto_focus = enabled;
+        self
+    }
+
+    /// Keep the positioned panel mounted while `open == false` (e.g. for exit transitions).
+    pub fn keep_mounted(mut self, keep: bool) -> Self {
+        self.keep_mounted = keep;
+        self
+    }
+
+    /// Disable the built-in `Surface` wrapper when the caller renders its own panel container.
+    pub fn use_default_surface(mut self, enabled: bool) -> Self {
+        self.use_default_surface = enabled;
+        self
+    }
+
+    /// Exclude an auxiliary toggle container rect from outside-click dismissal.
+    pub fn extra_toggle_bounds(mut self, bounds: Rc<Cell<Bounds<Pixels>>>) -> Self {
+        self.extra_toggle_bounds = Some(bounds);
+        self
+    }
+
+    /// Exclude an auxiliary floating rect (e.g. a sibling submenu) from outside-click dismissal.
+    pub fn extra_inside_bounds(mut self, bounds: Rc<Cell<Option<Bounds<Pixels>>>>) -> Self {
+        self.extra_inside_bounds = Some(bounds);
+        self
+    }
+
+    /// Publish the prepainted window bounds of the popover surface for submenu anchoring.
+    pub fn panel_bounds_sink(mut self, bounds: Rc<Cell<Option<Bounds<Pixels>>>>) -> Self {
+        self.panel_bounds_sink = Some(bounds);
+        self
+    }
+
     pub fn restore_focus(mut self, enabled: bool) -> Self {
         self.restore_focus = enabled;
         self
@@ -192,6 +240,8 @@ impl ParentElement for Popover {
 fn close_and_restore(
     state_entity: &Entity<PopoverState>,
     restore_focus: bool,
+    auto_focus: bool,
+    popup_focus: &FocusHandle,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -201,7 +251,10 @@ fn close_and_restore(
         state.focus_restore.clear();
         saved
     });
-    if restore_focus && let Some(handle) = saved {
+    if restore_focus
+        && (auto_focus || popup_focus.contains_focused(window, cx))
+        && let Some(handle) = saved
+    {
         handle.focus(window, cx);
     }
 }
@@ -209,11 +262,13 @@ fn close_and_restore(
 fn dismiss_popover(
     state_entity: &Entity<PopoverState>,
     restore_focus: bool,
+    auto_focus: bool,
+    popup_focus: &FocusHandle,
     on_close: &Option<CloseHandler>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    close_and_restore(state_entity, restore_focus, window, cx);
+    close_and_restore(state_entity, restore_focus, auto_focus, popup_focus, window, cx);
     if let Some(callback) = on_close {
         callback(&(), window, cx);
     }
@@ -242,12 +297,19 @@ impl RenderOnce for Popover {
                     }
                     state.was_open = true;
                 });
-                if !popup_focus.contains_focused(window, cx) {
+                if self.auto_focus && !popup_focus.contains_focused(window, cx) {
                     popup_focus.focus(window, cx);
                 }
             }
         } else if state_entity.read(cx).was_open {
-            close_and_restore(&state_entity, self.restore_focus, window, cx);
+            close_and_restore(
+                &state_entity,
+                self.restore_focus,
+                self.auto_focus,
+                &popup_focus,
+                window,
+                cx,
+            );
         }
 
         let has_trigger = self.trigger.is_some();
@@ -272,13 +334,23 @@ impl RenderOnce for Popover {
         if self.open && self.dismiss_on_escape && has_trigger {
             let key_state = state_entity.clone();
             let restore_focus = self.restore_focus;
+            let auto_focus = self.auto_focus;
+            let key_focus = popup_focus.clone();
             let on_close = self.on_close.clone();
             anchor_box = anchor_box.key_context("BeckonKitPopover").capture_key_down(
                 move |event, window, cx| {
                     if !event.keystroke.modifiers.modified()
                         && event.keystroke.key.as_str() == "escape"
                     {
-                        dismiss_popover(&key_state, restore_focus, &on_close, window, cx);
+                        dismiss_popover(
+                            &key_state,
+                            restore_focus,
+                            auto_focus,
+                            &key_focus,
+                            &on_close,
+                            window,
+                            cx,
+                        );
                         window.prevent_default();
                         cx.stop_propagation();
                     }
@@ -286,17 +358,37 @@ impl RenderOnce for Popover {
             );
         }
 
-        if self.open {
-            let mut surface = Surface::new((self.id.clone(), "surface"))
-                .material(self.material)
-                .gap(px(4.0))
-                .p(px(6.0))
-                .rounded(px(theme.metrics.control_radius.max(8.0)))
-                .children(self.children);
-            if let Some(backdrop) = self.backdrop {
-                surface = surface.shared_backdrop(backdrop);
-            }
-            surface.style().refine(&self.style);
+        if self.open || self.keep_mounted {
+            let content_node: AnyElement = if self.use_default_surface {
+                let mut surface = Surface::new((self.id.clone(), "surface"))
+                    .material(self.material)
+                    .gap(px(4.0))
+                    .p(px(6.0))
+                    .rounded(px(theme.metrics.control_radius.max(8.0)))
+                    .children(self.children);
+                if let Some(backdrop) = self.backdrop {
+                    surface = surface.shared_backdrop(backdrop);
+                }
+                surface.style().refine(&self.style);
+                surface.into_any_element()
+            } else {
+                let mut raw = div().children(self.children);
+                raw.style().refine(&self.style);
+                raw.into_any_element()
+            };
+            let content_node: AnyElement = if let Some(sink) = self.panel_bounds_sink {
+                div()
+                    .relative()
+                    .child(content_node)
+                    .child(
+                        canvas(move |b, _, _| sink.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .into_any_element()
+            } else {
+                content_node
+            };
 
             let selector = self.id.to_string();
             let mut panel = div()
@@ -306,44 +398,85 @@ impl RenderOnce for Popover {
                 .role(Role::Dialog)
                 .track_focus(&popup_focus)
                 .when_some(self.label, |el, label| el.aria_label(label))
-                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .child(surface);
+                .child(content_node);
 
-            if self.dismiss_on_escape {
-                let key_state = state_entity.clone();
-                let restore_focus = self.restore_focus;
-                let on_close = self.on_close.clone();
-                panel = panel.capture_key_down(move |event, window, cx| {
-                    if !event.keystroke.modifiers.modified()
-                        && event.keystroke.key.as_str() == "escape"
-                    {
-                        dismiss_popover(&key_state, restore_focus, &on_close, window, cx);
+            if self.open {
+                panel = panel
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
-                    }
-                });
-            }
+                    })
+                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
 
-            if self.dismiss_on_outside_click {
-                let out_state = state_entity;
-                let restore_focus = self.restore_focus;
-                let ignore_trigger = self.ignore_trigger_on_outside_click;
-                let explicit_anchor = self.anchor_bounds;
-                let measured_trigger = trigger_sink.clone();
-                let on_close = self.on_close;
-                panel = panel.on_mouse_down_out(move |event, window, cx| {
-                    let trigger_rect = explicit_anchor.or_else(|| measured_trigger.get());
-                    if ignore_trigger
-                        && trigger_rect.is_some_and(|rect| rect.contains(&event.position))
-                    {
-                        return;
-                    }
-                    dismiss_popover(&out_state, restore_focus, &on_close, window, cx);
-                    window.prevent_default();
-                });
+                if self.dismiss_on_escape {
+                    let key_state = state_entity.clone();
+                    let restore_focus = self.restore_focus;
+                    let auto_focus = self.auto_focus;
+                    let key_focus = popup_focus.clone();
+                    let on_close = self.on_close.clone();
+                    panel = panel.capture_key_down(move |event, window, cx| {
+                        if !event.keystroke.modifiers.modified()
+                            && event.keystroke.key.as_str() == "escape"
+                        {
+                            dismiss_popover(
+                                &key_state,
+                                restore_focus,
+                                auto_focus,
+                                &key_focus,
+                                &on_close,
+                                window,
+                                cx,
+                            );
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    });
+                }
+
+                if self.dismiss_on_outside_click {
+                    let out_state = state_entity;
+                    let restore_focus = self.restore_focus;
+                    let auto_focus = self.auto_focus;
+                    let out_focus = popup_focus;
+                    let ignore_trigger = self.ignore_trigger_on_outside_click;
+                    let explicit_anchor = self.anchor_bounds;
+                    let measured_trigger = trigger_sink.clone();
+                    let extra_toggle = self.extra_toggle_bounds;
+                    let extra_inside = self.extra_inside_bounds;
+                    let on_close = self.on_close;
+                    panel = panel.on_mouse_down_out(move |event, window, cx| {
+                        let trigger_rect = explicit_anchor.or_else(|| measured_trigger.get());
+                        if ignore_trigger
+                            && trigger_rect.is_some_and(|rect| rect.contains(&event.position))
+                        {
+                            return;
+                        }
+                        if extra_toggle
+                            .as_ref()
+                            .is_some_and(|b| b.get().contains(&event.position))
+                        {
+                            return;
+                        }
+                        if extra_inside
+                            .as_ref()
+                            .and_then(|b| b.get())
+                            .is_some_and(|b| b.contains(&event.position))
+                        {
+                            return;
+                        }
+                        dismiss_popover(
+                            &out_state,
+                            restore_focus,
+                            auto_focus,
+                            &out_focus,
+                            &on_close,
+                            window,
+                            cx,
+                        );
+                        window.prevent_default();
+                    });
+                }
             }
 
             anchor_box = anchor_box.child(
@@ -355,6 +488,8 @@ impl RenderOnce for Popover {
                 })
                 .with_priority(10),
             );
+        } else if let Some(sink) = self.panel_bounds_sink {
+            sink.set(None);
         }
 
         anchor_box

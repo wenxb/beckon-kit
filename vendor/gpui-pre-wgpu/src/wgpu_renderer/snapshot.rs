@@ -37,22 +37,25 @@ impl WgpuRenderer {
                 core.max_texture_size
             );
             let target_format = core.target_format;
-            let texture = core.resources.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("snapshot_render_target"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: target_format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
+            let texture = core
+                .resources
+                .device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("snapshot_render_target"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: target_format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            core.render_frame(scene, &view, size, premultiplied_alpha, clear_color)?;
+            core.render_frame(scene, &view, size, premultiplied_alpha, clear_color, false)?;
 
             let bytes_per_row = width
                 .checked_mul(4)
@@ -69,12 +72,15 @@ impl WgpuRenderer {
                 core.resources.device.limits().max_buffer_size
             );
 
-            let readback_buffer = core.resources.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("snapshot_readback_buffer"),
-                size: buffer_size,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
+            let readback_buffer = core
+                .resources
+                .device
+                .create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("snapshot_readback_buffer"),
+                    size: buffer_size,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
             let mut encoder =
                 core.resources
                     .device

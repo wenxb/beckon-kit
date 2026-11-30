@@ -95,6 +95,7 @@ struct InProgressConfigure {
     fullscreen: bool,
     maximized: bool,
     resizing: bool,
+    toplevel_activated: Option<bool>,
     visibility: WindowVisibility,
     tiling: Tiling,
 }
@@ -112,6 +113,7 @@ pub struct WaylandWindowState {
     viewport: Option<wp_viewport::WpViewport>,
     outputs: HashMap<ObjectId, Output>,
     display: Option<(ObjectId, Output)>,
+    display_icc: crate::linux::color_profile::DisplayIccProfiles,
     pub(crate) globals: Globals,
     /// Taken when the window is dropped. Its GPU objects use the Wayland connection, so they
     /// mustn't outlive the window, which a display mode switch relies on.
@@ -132,6 +134,7 @@ pub struct WaylandWindowState {
     pub(crate) client: WaylandClientStatePtr,
     handle: AnyWindowHandle,
     active: bool,
+    toplevel_activated: Option<bool>,
     hovered: bool,
     redraw_requested: bool,
     presentation: PresentationState,
@@ -629,6 +632,7 @@ impl WaylandWindowState {
             globals,
             outputs: HashMap::default(),
             display: None,
+            display_icc: crate::linux::color_profile::DisplayIccProfiles::default(),
             renderer: Some(renderer),
             bounds: options.bounds,
             scale: 1.0,
@@ -647,6 +651,7 @@ impl WaylandWindowState {
             appearance,
             handle,
             active: false,
+            toplevel_activated: None,
             hovered: false,
             redraw_requested: false,
             presentation: PresentationState::Unpresented,
@@ -673,6 +678,20 @@ impl WaylandWindowState {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_subpixel_layout(is_bgr);
         }
+    }
+
+    fn update_display_color(&mut self) -> bool {
+        let lut = match &self.display {
+            Some((_, output)) => self.display_icc.match_output(
+                output.name.as_deref(),
+                output.make.as_deref(),
+                output.model.as_deref(),
+            ),
+            None => self.display_icc.fallback_primary(),
+        };
+        self.renderer
+            .as_mut()
+            .is_some_and(|renderer| renderer.set_display_color_lut(lut))
     }
 
     pub fn primary_output_scale(&mut self) -> i32 {
@@ -1116,16 +1135,19 @@ impl WaylandWindowStatePtr {
                 }
             }
             let mut frame_changed = false;
+            let mut throttled = false;
             {
                 let mut state = self.state.borrow_mut();
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
                     frame_changed = state.fullscreen != configure.fullscreen
                         || state.maximized != configure.maximized
-                        || state.tiling != configure.tiling;
+                        || state.tiling != configure.tiling
+                        || state.toplevel_activated != configure.toplevel_activated;
                     let got_unmaximized = state.maximized && !configure.maximized;
                     state.fullscreen = configure.fullscreen;
                     state.maximized = configure.maximized;
+                    state.toplevel_activated = configure.toplevel_activated;
                     state.tiling = if configure.maximized || configure.fullscreen {
                         Tiling::tiled()
                     } else {
@@ -1134,7 +1156,7 @@ impl WaylandWindowStatePtr {
                     let visibility_changed = state.visibility != configure.visibility;
                     state.visibility = configure.visibility;
                     // Limit interactive resizes to once per vblank
-                    let throttled = configure.resizing && state.resize_throttle;
+                    throttled = configure.resizing && state.resize_throttle;
                     if throttled {
                         state.surface_state.ack_configure(serial);
                     } else {
@@ -1159,10 +1181,7 @@ impl WaylandWindowStatePtr {
                     if visibility_changed {
                         self.report_visibility(configure.visibility);
                     }
-                    if throttled {
-                        return;
-                    }
-                    if let Some(size) = configure.size {
+                    if !throttled && let Some(size) = configure.size {
                         self.resize(size);
                     }
                 }
@@ -1173,6 +1192,9 @@ impl WaylandWindowStatePtr {
                     callback();
                     self.callbacks.borrow_mut().appearance_changed = Some(callback);
                 }
+            }
+            if throttled {
+                return;
             }
             let state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
@@ -1270,6 +1292,7 @@ impl WaylandWindowStatePtr {
                 let mut fullscreen = false;
                 let mut maximized = false;
                 let mut resizing = false;
+                let mut activated = false;
                 let mut visibility = WindowVisibility::Visible;
 
                 for state in states {
@@ -1281,6 +1304,7 @@ impl WaylandWindowStatePtr {
                             fullscreen = true;
                         }
                         xdg_toplevel::State::Resizing => resizing = true,
+                        xdg_toplevel::State::Activated => activated = true,
                         xdg_toplevel::State::Suspended => visibility = WindowVisibility::Hidden,
                         xdg_toplevel::State::TiledTop => {
                             tiling.top = true;
@@ -1310,6 +1334,7 @@ impl WaylandWindowStatePtr {
                     fullscreen,
                     maximized,
                     resizing,
+                    toplevel_activated: Some(activated),
                     visibility,
                     tiling,
                 });
@@ -1385,6 +1410,7 @@ impl WaylandWindowStatePtr {
                     fullscreen: false,
                     maximized: false,
                     resizing: false,
+                    toplevel_activated: None,
                     visibility: WindowVisibility::Visible,
                     tiling: Tiling::default(),
                 });
@@ -1420,6 +1446,7 @@ impl WaylandWindowStatePtr {
                     fullscreen: false,
                     maximized: false,
                     resizing: false,
+                    toplevel_activated: None,
                     visibility: WindowVisibility::Visible,
                     tiling: Tiling::default(),
                 });
@@ -1456,6 +1483,7 @@ impl WaylandWindowStatePtr {
                 let display_changed =
                     state.display.as_ref().map(|(id, _)| id) != previous_display.as_ref();
                 state.update_subpixel_layout();
+                state.update_display_color();
 
                 // We use `PreferredBufferScale` instead to set the scale if it's available
                 if state.surface.version() < wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE {
@@ -1478,6 +1506,7 @@ impl WaylandWindowStatePtr {
                 let display_changed =
                     state.display.as_ref().map(|(id, _)| id) != previous_display.as_ref();
                 state.update_subpixel_layout();
+                state.update_display_color();
 
                 // We use `PreferredBufferScale` instead to set the scale if it's available
                 if state.surface.version() < wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE {
@@ -1682,6 +1711,27 @@ impl WaylandWindowStatePtr {
             && display_id == id
         {
             *display = output.clone();
+        }
+        let color_changed = state.update_display_color();
+        drop(state);
+        if color_changed {
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn set_display_color_profiles(
+        &self,
+        profiles: crate::linux::color_profile::DisplayIccProfiles,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.display_icc == profiles {
+            return;
+        }
+        state.display_icc = profiles;
+        let color_changed = state.update_display_color();
+        drop(state);
+        if color_changed {
+            self.request_redraw();
         }
     }
 
@@ -1921,6 +1971,10 @@ impl PlatformWindow for WaylandWindow {
 
     fn is_active(&self) -> bool {
         self.borrow().active
+    }
+
+    fn is_decoration_active(&self) -> Option<bool> {
+        self.borrow().toplevel_activated
     }
 
     fn visibility(&self) -> WindowVisibility {

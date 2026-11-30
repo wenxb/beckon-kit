@@ -86,7 +86,9 @@ use super::{
 
 use crate::linux::{
     DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
-    capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
+    capslock_from_xkb,
+    color_profile::{ColorProfileEventSource, DisplayIccProfiles},
+    cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
     open_uri_internal, read_fd_with_timeout, reveal_path_internal,
     wayland::{
@@ -320,6 +322,8 @@ impl Globals {
 #[derive(Default, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InProgressOutput {
     name: Option<String>,
+    make: Option<String>,
+    model: Option<String>,
     scale: Option<i32>,
     position: Option<Point<DevicePixels>>,
     size: Option<Size<DevicePixels>>,
@@ -333,6 +337,8 @@ impl InProgressOutput {
             let scale = self.scale.unwrap_or(1);
             Some(Output {
                 name: self.name.clone(),
+                make: self.make.clone(),
+                model: self.model.clone(),
                 scale,
                 bounds: Bounds::new(position, size),
                 subpixel: self.subpixel,
@@ -347,6 +353,8 @@ impl InProgressOutput {
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct Output {
     pub name: Option<String>,
+    pub make: Option<String>,
+    pub model: Option<String>,
     pub scale: i32,
     pub bounds: Bounds<DevicePixels>,
     pub subpixel: Option<wl_output::Subpixel>,
@@ -417,6 +425,7 @@ pub(crate) struct WaylandClientState {
     registrations: Vec<RegistrationToken>,
     pub common: Rc<RefCell<LinuxCommon>>,
     ime_enabled: Option<bool>,
+    display_icc: DisplayIccProfiles,
 }
 
 struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowStatePtr> {
@@ -838,6 +847,34 @@ impl WaylandClientState {
         self.cursor_hidden_window = Some(focused_window);
     }
 
+    fn apply_cursor_style(&mut self, style: CursorStyle, serial: u32) {
+        if style == CursorStyle::None {
+            if let Some(wl_pointer) = &self.wl_pointer {
+                wl_pointer.set_cursor(serial, None, 0, 0);
+            }
+            return;
+        }
+        if let Some(cursor_shape_device) = &self.cursor_shape_device
+            && let Some(shape) = to_shape(style)
+        {
+            cursor_shape_device.set_shape(serial, shape);
+            return;
+        }
+        let Some(focused_window) = self.mouse_focused_window.clone() else {
+            return;
+        };
+        let Some(wl_pointer) = self.wl_pointer.clone() else {
+            return;
+        };
+        let scale = focused_window.primary_output_scale();
+        self.cursor.set_icon(
+            &wl_pointer,
+            serial,
+            cursor_style_to_icon_names(style),
+            scale,
+        );
+    }
+
     fn restore_cursor_after_hide(&mut self) {
         if self.cursor_hidden_window.take().is_none() {
             return;
@@ -846,31 +883,7 @@ impl WaylandClientState {
             return;
         };
         let serial = self.serial_tracker.get(SerialKind::MouseEnter);
-        if let Some(cursor_shape_device) = &self.cursor_shape_device {
-            cursor_shape_device.set_shape(serial.as_raw(), to_shape(style));
-            return;
-        }
-        let Some(focused_window) = self.mouse_focused_window.clone() else {
-            log::warn!(
-                "wayland: no focused surface to restore cursor style {:?} after hide; cursor may stay invisible",
-                style
-            );
-            return;
-        };
-        let Some(wl_pointer) = self.wl_pointer.clone() else {
-            log::warn!(
-                "wayland: no wl_pointer to restore cursor style {:?} after hide; cursor may stay invisible",
-                style
-            );
-            return;
-        };
-        let scale = focused_window.primary_output_scale();
-        self.cursor.set_icon(
-            &wl_pointer,
-            serial.as_raw(),
-            cursor_style_to_icon_names(style),
-            scale,
-        );
+        self.apply_cursor_style(style, serial.as_raw());
     }
 }
 
@@ -1141,6 +1154,7 @@ impl WaylandConnection {
             },
             registrations: Vec::new(),
             ime_enabled: None,
+            display_icc: DisplayIccProfiles::default(),
         }));
 
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -1198,6 +1212,29 @@ impl WaylandConnection {
                 }
             }),
             "failed to register desktop portal source",
+        )?;
+
+        client.register_source(
+            handle.insert_source(ColorProfileEventSource::new(&background_executor), {
+                let client = pointer.clone();
+                move |profiles, _, _| {
+                    let Some(client) = client.0.upgrade() else {
+                        return;
+                    };
+                    let windows = {
+                        let mut client = client.borrow_mut();
+                        if client.display_icc == profiles {
+                            return;
+                        }
+                        client.display_icc = profiles.clone();
+                        client.windows.values().cloned().collect::<Vec<_>>()
+                    };
+                    for window in windows {
+                        window.set_display_color_profiles(profiles.clone());
+                    }
+                }
+            }),
+            "failed to register color profile source",
         )?;
 
         // Receive the outputs' descriptions now, so displays are known before
@@ -1347,6 +1384,9 @@ impl WaylandConnection {
             state.consume_startup_activation_token(&window.0.surface());
         }
         state.windows.insert(surface_id, window.0.clone());
+        let display_icc = state.display_icc.clone();
+        drop(state);
+        window.0.set_display_color_profiles(display_icc);
 
         Ok(Box::new(window))
     }
@@ -1373,22 +1413,7 @@ impl WaylandConnection {
         }
 
         let serial = state.serial_tracker.get(SerialKind::MouseEnter);
-        if let Some(cursor_shape_device) = &state.cursor_shape_device {
-            cursor_shape_device.set_shape(serial.as_raw(), to_shape(style));
-        } else if let Some(focused_window) = &state.mouse_focused_window {
-            // cursor-shape-v1 isn't supported, set the cursor using a surface.
-            let wl_pointer = state
-                .wl_pointer
-                .clone()
-                .expect("window is focused by pointer");
-            let scale = focused_window.primary_output_scale();
-            state.cursor.set_icon(
-                &wl_pointer,
-                serial.as_raw(),
-                cursor_style_to_icon_names(style),
-                scale,
-            );
-        }
+        state.apply_cursor_style(style, serial.as_raw());
     }
 
     pub(crate) fn hide_cursor_until_mouse_moves(&self) {
@@ -1790,8 +1815,17 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             wl_output::Event::Scale { factor } => {
                 in_progress_output.scale = Some(factor);
             }
-            wl_output::Event::Geometry { x, y, subpixel, .. } => {
+            wl_output::Event::Geometry {
+                x,
+                y,
+                make,
+                model,
+                subpixel,
+                ..
+            } => {
                 in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
+                in_progress_output.make = (!make.trim().is_empty()).then_some(make);
+                in_progress_output.model = (!model.trim().is_empty()).then_some(model);
                 if let WEnum::Value(subpixel) = subpixel {
                     in_progress_output.subpixel = Some(subpixel);
                 }
@@ -2383,7 +2417,7 @@ fn linux_button_to_gpui(button: u32) -> Option<MouseButton> {
 impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
-        wl_pointer: &wl_pointer::WlPointer,
+        _wl_pointer: &wl_pointer::WlPointer,
         event: wl_pointer::Event,
         _: &(),
         _: &Connection,
@@ -2420,17 +2454,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     }
                     state.restore_cursor_after_hide();
                     if let Some(style) = state.cursor_style {
-                        if let Some(cursor_shape_device) = &state.cursor_shape_device {
-                            cursor_shape_device.set_shape(serial, to_shape(style));
-                        } else {
-                            let scale = window.primary_output_scale();
-                            state.cursor.set_icon(
-                                wl_pointer,
-                                serial,
-                                cursor_style_to_icon_names(style),
-                                scale,
-                            );
-                        }
+                        state.apply_cursor_style(style, serial);
                     }
                     let modifiers = state.modifiers;
                     drop(state);
@@ -2482,24 +2506,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         if state.cursor_style != Some(default_style) {
                             let serial = state.serial_tracker.get(SerialKind::MouseEnter);
                             state.cursor_style = Some(default_style);
-
-                            if let Some(cursor_shape_device) = &state.cursor_shape_device {
-                                cursor_shape_device
-                                    .set_shape(serial.as_raw(), to_shape(default_style));
-                            } else {
-                                // cursor-shape-v1 isn't supported, set the cursor using a surface.
-                                let wl_pointer = state
-                                    .wl_pointer
-                                    .clone()
-                                    .expect("window is focused by pointer");
-                                let scale = window.primary_output_scale();
-                                state.cursor.set_icon(
-                                    &wl_pointer,
-                                    serial.as_raw(),
-                                    cursor_style_to_icon_names(default_style),
-                                    scale,
-                                );
-                            }
+                            state.apply_cursor_style(default_style, serial.as_raw());
                         }
                     }
                     if state

@@ -32,6 +32,8 @@ pub struct ClientFrame {
     pub corner_radii: Corners<Pixels>,
     pub border_width: Pixels,
     pub border_color: Hsla,
+    pub outer_border_width: Pixels,
+    pub outer_border_color: Hsla,
     pub shadows: Vec<BoxShadow>,
     overrides: FrameOverrides,
 }
@@ -40,6 +42,7 @@ pub struct ClientFrame {
 struct FrameOverrides {
     corners: bool,
     border: bool,
+    outer_border: bool,
     shadows: bool,
 }
 
@@ -60,23 +63,45 @@ impl ClientFrame {
         self.overrides.border = true;
         self
     }
+    pub fn outer_border(mut self, width: Pixels, color: Hsla) -> Self {
+        self.outer_border_width = width;
+        self.outer_border_color = color;
+        self.overrides.outer_border = true;
+        self
+    }
     pub fn shadows(mut self, shadows: Vec<BoxShadow>) -> Self {
         self.shadows = shadows;
         self.overrides.shadows = true;
         self
     }
     pub(crate) fn themed(theme: &Theme) -> Self {
+        let key_alpha = (theme.colors.shadow.a * 0.45).clamp(0.06, 0.28);
+        let key_color = Hsla {
+            a: key_alpha,
+            ..theme.colors.shadow
+        };
         Self {
             corner_radii: Corners::all(px(theme.metrics.surface_radius)),
             border_width: px(1.0),
             border_color: theme.colors.window_border,
-            shadows: vec![BoxShadow {
-                color: theme.colors.shadow,
-                offset: point(px(0.0), px(4.0)),
-                blur_radius: px(8.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }],
+            outer_border_width: px(0.0),
+            outer_border_color: gpui::transparent_black(),
+            shadows: vec![
+                BoxShadow {
+                    color: theme.colors.shadow,
+                    offset: point(px(0.0), px(14.0)),
+                    blur_radius: px(22.0),
+                    spread_radius: px(-4.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: key_color,
+                    offset: point(px(0.0), px(3.0)),
+                    blur_radius: px(7.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ],
             overrides: FrameOverrides::default(),
         }
     }
@@ -86,12 +111,18 @@ impl ClientFrame {
         let new = Self::themed(after);
         self.overrides.corners |= self.corner_radii != old.corner_radii;
         self.overrides.border |= self.border_color != old.border_color;
+        self.overrides.outer_border |= self.outer_border_width != old.outer_border_width
+            || self.outer_border_color != old.outer_border_color;
         self.overrides.shadows |= self.shadows != old.shadows;
         if !self.overrides.corners {
             self.corner_radii = new.corner_radii;
         }
         if !self.overrides.border {
             self.border_color = new.border_color;
+        }
+        if !self.overrides.outer_border {
+            self.outer_border_width = new.outer_border_width;
+            self.outer_border_color = new.outer_border_color;
         }
         if !self.overrides.shadows {
             self.shadows = new.shadows;
@@ -104,6 +135,7 @@ impl ClientFrame {
             ("bottom_left", self.corner_radii.bottom_left),
             ("bottom_right", self.corner_radii.bottom_right),
             ("border_width", self.border_width),
+            ("outer_border_width", self.outer_border_width),
         ] {
             if !f32::from(value).is_finite() || value < px(0.0) {
                 return Err(WindowConfigError::new(
@@ -120,6 +152,12 @@ impl ClientFrame {
         if !valid_color(self.border_color) {
             return Err(WindowConfigError::new(
                 "border_color",
+                "HSLA 必须在 0..=1 内",
+            ));
+        }
+        if !valid_color(self.outer_border_color) {
+            return Err(WindowConfigError::new(
+                "outer_border_color",
                 "HSLA 必须在 0..=1 内",
             ));
         }

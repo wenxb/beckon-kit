@@ -1,10 +1,10 @@
 mod frame;
-mod snapshot;
 #[cfg(all(
     not(target_family = "wasm"),
     any(test, feature = "bench-support", feature = "test-support")
 ))]
 mod headless;
+mod snapshot;
 #[cfg(all(
     not(target_family = "wasm"),
     any(test, feature = "bench-support", feature = "test-support")
@@ -209,6 +209,7 @@ pub(crate) struct WgpuResources {
     path_msaa_texture: Option<wgpu::Texture>,
     pub(crate) path_msaa_view: Option<wgpu::TextureView>,
     pub(crate) backdrop: Option<crate::backdrop::BackdropRenderer>,
+    pub(crate) display_color: crate::display_color::DisplayColorPass,
 }
 
 struct CachedTextureBindGroup {
@@ -225,6 +226,7 @@ impl WgpuResources {
         if let Some(backdrop) = &mut self.backdrop {
             backdrop.invalidate_targets();
         }
+        self.display_color.invalidate_target();
     }
 }
 
@@ -276,6 +278,7 @@ pub struct WgpuRenderer {
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
     max_texture_size: u32,
     pub(crate) is_bgr: bool,
+    display_lut: Option<Arc<crate::display_color::DisplayColorLut>>,
     failed_frame_count: u32,
     device_errors: Arc<DeviceErrorState>,
     observed_error_generation: u64,
@@ -492,6 +495,7 @@ impl WgpuRenderer {
             opaque_alpha_mode,
             max_texture_size,
             is_bgr: false,
+            display_lut: None,
             failed_frame_count: 0,
             device_errors: Arc::clone(context.errors()),
             observed_error_generation: 0,
@@ -1079,6 +1083,23 @@ impl WgpuRenderer {
         }
     }
 
+    pub fn set_display_color_lut(
+        &mut self,
+        lut: Option<Arc<crate::display_color::DisplayColorLut>>,
+    ) -> bool {
+        if self.display_lut == lut {
+            return false;
+        }
+        self.display_lut = lut.clone();
+        if let Some(core) = self.core_mut() {
+            core.resources
+                .display_color
+                .set_lut(&core.resources.queue, lut);
+        }
+        self.needs_redraw = true;
+        true
+    }
+
     pub fn update_transparency(&mut self, transparent: bool) {
         let new_alpha_mode = if transparent {
             self.transparent_alpha_mode
@@ -1232,6 +1253,7 @@ impl WgpuRenderer {
             size,
             premultiplied_alpha,
             wgpu::Color::TRANSPARENT,
+            true,
         ) {
             log::error!("{error:#}");
             return false;
@@ -1366,6 +1388,12 @@ impl WgpuRendererCore {
             ],
         });
         let max_texture_size = device.limits().max_texture_dimension_2d;
+        let display_color = crate::display_color::DisplayColorPass::new(context, target_format);
+        let backdrop = crate::backdrop::BackdropRenderer::new(
+            context,
+            target_format,
+            display_color.color_layout().clone(),
+        );
 
         Self {
             resources: WgpuResources {
@@ -1383,7 +1411,8 @@ impl WgpuRendererCore {
                 path_intermediate_view: None,
                 path_msaa_texture: None,
                 path_msaa_view: None,
-                backdrop: crate::backdrop::BackdropRenderer::new(context, target_format),
+                backdrop,
+                display_color,
             },
             atlas,
             path_globals_offset,
@@ -1453,6 +1482,7 @@ impl WgpuRendererCore {
         size: Size<DevicePixels>,
         premultiplied_alpha: bool,
         clear_color: wgpu::Color,
+        apply_display_trc: bool,
     ) -> Result<wgpu::SubmissionIndex> {
         anyhow::ensure!(
             size.width.0 > 0 && size.height.0 > 0,
@@ -1522,7 +1552,7 @@ impl WgpuRendererCore {
 
         let use_backdrop = (!backdrop_blurs.is_empty() || !rounded_clips.is_empty())
             && self.resources.backdrop.is_some();
-        let frame_view = if use_backdrop {
+        let (frame_view, present) = if use_backdrop {
             let backdrop = self
                 .resources
                 .backdrop
@@ -1535,22 +1565,35 @@ impl WgpuRendererCore {
                 rounded_clips,
                 &self.resources.bind_group_layouts.fast_rounded_clip.layout,
             );
-            backdrop.scene_view()
+            (
+                backdrop.scene_view(),
+                crate::fast::frame::PresentTarget::Backdrop {
+                    target_view,
+                    size,
+                    apply_display_trc,
+                },
+            )
+        } else if apply_display_trc && self.resources.display_color.is_active() {
+            let scene_view = self
+                .resources
+                .display_color
+                .prepare_scene(&self.resources.device, size)
+                .expect("active display_color scene target");
+            (
+                scene_view.clone(),
+                crate::fast::frame::PresentTarget::DisplayColor { target_view },
+            )
         } else {
-            target_view.clone()
+            (
+                target_view.clone(),
+                crate::fast::frame::PresentTarget::Direct,
+            )
         };
-        self.record_frame(
-            scene,
-            &frame_view,
-            target_view,
-            size,
-            use_backdrop,
-            clear_color,
-        )
-        .inspect_err(|_| {
-            // Queue writes are staged before encoding; flush them even if the frame fails.
-            self.resources.queue.submit(std::iter::empty());
-        })
+        self.record_frame(scene, &frame_view, size, present, clear_color)
+            .inspect_err(|_| {
+                // Queue writes are staged before encoding; flush them even if the frame fails.
+                self.resources.queue.submit(std::iter::empty());
+            })
     }
 
     fn write_instances(
@@ -2199,6 +2242,7 @@ impl WgpuRenderer {
         self.atlas.handle_device_lost(context);
 
         let is_bgr = self.is_bgr;
+        let display_lut = self.display_lut.clone();
         *self = Self::new_internal(
             Some(gpu_context.clone()),
             context,
@@ -2208,6 +2252,7 @@ impl WgpuRenderer {
             self.atlas.clone(),
         )?;
         self.set_subpixel_layout(is_bgr);
+        self.set_display_color_lut(display_lut);
 
         log::info!("GPU recovery complete");
         Ok(())
@@ -2254,20 +2299,20 @@ impl RenderingParameters {
         let gamma = env::var("ZED_FONTS_GAMMA")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(1.8_f32)
+            .unwrap_or(1.0_f32)
             .clamp(1.0, 2.2);
         let gamma_ratios = get_gamma_correction_ratios(gamma);
 
         let grayscale_enhanced_contrast = env::var("ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(1.0_f32)
+            .unwrap_or(0.0_f32)
             .max(0.0);
 
         let subpixel_enhanced_contrast = env::var("ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0.5_f32)
+            .unwrap_or(0.0_f32)
             .max(0.0);
 
         Self {

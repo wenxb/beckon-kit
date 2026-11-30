@@ -175,3 +175,22 @@ fn shadow_extent_and_resize_band_are_independent() {
     }]);
     assert_eq!(super::geometry::normal_inset(&frame, true), px(48.0));
 }
+
+#[test]
+fn outer_border_reserves_inset_only_when_visible() {
+    let base = config().client.shadows(Vec::new());
+    let transparent = base
+        .clone()
+        .outer_border(px(2.0), gpui::transparent_black());
+    assert_eq!(super::geometry::normal_inset(&transparent, false), px(0.0));
+    let visible = base.outer_border(px(2.0), gpui::black());
+    assert_eq!(super::geometry::normal_inset(&visible, false), px(2.0));
+    assert_eq!(super::geometry::normal_inset(&visible, true), px(6.0));
+    assert!(
+        visible
+            .clone()
+            .outer_border(px(-1.0), gpui::black())
+            .validate()
+            .is_err()
+    );
+}

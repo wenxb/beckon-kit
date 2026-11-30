@@ -18,6 +18,8 @@ pub struct BackdropBlur {
     pub opacity: f32,
     /// Chroma saturation multiplier (1.0 is unchanged; > 1.0 boosts chroma).
     pub saturation: f32,
+    /// Optional Gaussian edge feathering standard deviation in physical pixels (`0.0` = sharp edge).
+    pub feather: ScaledPixels,
 }
 
 impl From<BackdropBlur> for Primitive {

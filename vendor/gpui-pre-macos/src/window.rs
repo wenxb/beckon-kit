@@ -2587,6 +2587,18 @@ extern "C" fn reset_cursor_rects(this: &Object, _: Sel) {
             CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
+            CursorStyle::None => {
+                let image: id = msg_send![class!(NSImage), alloc];
+                let image: id = msg_send![image, initWithSize: NSSize::new(1.0, 1.0)];
+                let image: id = msg_send![image, autorelease];
+                let cursor: id = msg_send![class!(NSCursor), alloc];
+                let cursor: id = msg_send![
+                    cursor,
+                    initWithImage: image
+                    hotSpot: NSPoint::new(0.0, 0.0)
+                ];
+                msg_send![cursor, autorelease]
+            }
         };
 
         let bounds = NSView::bounds(this as *const Object as id);

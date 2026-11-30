@@ -49,6 +49,8 @@ struct CheckRecipe {
     style: StyleRefinement,
     track_size: gpui::Size<gpui::Pixels>,
     track_colors: Option<(gpui::Hsla, gpui::Hsla, gpui::Hsla)>,
+    thumb_inset: gpui::Pixels,
+    thumb_shadow: Option<Vec<gpui::BoxShadow>>,
 }
 
 impl CheckRecipe {
@@ -64,6 +66,8 @@ impl CheckRecipe {
             style: StyleRefinement::default(),
             track_size: gpui::size(px(34.0), px(20.0)),
             track_colors: None,
+            thumb_inset: px(3.0),
+            thumb_shadow: None,
         }
     }
 
@@ -111,7 +115,7 @@ impl CheckRecipe {
             .aria_toggled(state.toggled())
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .when(self.label_visible, |el| el.gap(px(10.0)))
             .min_h(px(theme.metrics.control_height))
             .border(px(theme.metrics.focus_width))
             .border_color(gpui::transparent_black())
@@ -136,13 +140,16 @@ impl CheckRecipe {
         };
         let indicator = div().flex_shrink_0();
         let track = self.track_size;
-        let thumb = (track.height - px(6.0)).max(px(0.0));
-        let travel = (track.width - thumb - px(6.0)).max(px(0.0));
+        let max_inset = (track.height / 2.0 - px(1.0)).max(px(0.0));
+        let inset = self.thumb_inset.clamp(px(0.0), max_inset);
+        let thumb = (track.height - inset * 2.0).max(px(0.0));
+        let travel = (track.width - thumb - inset * 2.0).max(px(0.0));
         // Blend channels, not hue: neutral-to-state transitions must not sweep other colors.
         let fill = phase.interpolate_clamped(
             if switch { off_color } else { colors.elevated }.to_rgb(),
             selected_color.to_rgb(),
         );
+        let thumb_shadow = self.thumb_shadow;
         element = element.child(if switch {
             indicator
                 .relative()
@@ -153,8 +160,8 @@ impl CheckRecipe {
                 .child(
                     div()
                         .absolute()
-                        .top(px(3.0))
-                        .left(px(3.0) + phase.interpolate(px(0.0), travel))
+                        .top(inset)
+                        .left(inset + phase.interpolate(px(0.0), travel))
                         .size(thumb)
                         .rounded_full()
                         .bg(if self.track_colors.is_some() {
@@ -164,7 +171,8 @@ impl CheckRecipe {
                                 colors.secondary.to_rgb(),
                                 selected_ink.to_rgb(),
                             )
-                        }),
+                        })
+                        .when_some(thumb_shadow, |el, s| el.shadow(s)),
                 )
         } else {
             let ink = selected_ink.opacity(phase.0.clamp(0.0, 1.0));
@@ -268,10 +276,23 @@ impl Toggle {
         assert!(
             f32::from(size.width).is_finite()
                 && f32::from(size.height).is_finite()
-                && size.height > px(6.0)
+                && size.height > px(4.0)
                 && size.width >= size.height
         );
         self.0.track_size = size;
+        self
+    }
+
+    /// Adjust the thumb inset inside the switch track (defaults to `3px`).
+    pub fn thumb_inset(mut self, inset: gpui::Pixels) -> Self {
+        assert!(f32::from(inset).is_finite() && inset >= px(0.0));
+        self.0.thumb_inset = inset;
+        self
+    }
+
+    /// Apply drop shadow(s) to the sliding switch thumb.
+    pub fn thumb_shadow(mut self, shadows: Vec<gpui::BoxShadow>) -> Self {
+        self.0.thumb_shadow = Some(shadows);
         self
     }
 

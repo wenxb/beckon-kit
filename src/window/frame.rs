@@ -1,8 +1,8 @@
 use super::{ClientFrame, FrameGeometry};
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, Pixels, ResizeEdge,
-    RoundedClip, Style, Window, point, px, size,
+    AnyElement, App, Bounds, Corners, Edges, Element, ElementId, GlobalElementId, Hitbox,
+    HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
+    Pixels, ResizeEdge, RoundedClip, Style, Window, point, px, size,
 };
 
 fn snap_bounds_to_device(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -15,6 +15,176 @@ fn snap_bounds_to_device(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     let right = snap(bounds.right()).max(left);
     let bottom = snap(bounds.bottom()).max(top);
     Bounds::from_corners(point(left, top), point(right, bottom))
+}
+
+fn device_pixel(scale: f32) -> Pixels {
+    if scale.is_finite() && scale > 0.0 {
+        px(1.0 / scale)
+    } else {
+        px(1.0)
+    }
+}
+
+fn snap_outer_width(width: Pixels, inset: Pixels, scale: f32) -> Pixels {
+    let clamped = width.min(inset);
+    if clamped <= px(0.0) {
+        return px(0.0);
+    }
+    if !scale.is_finite() || scale <= 0.0 {
+        return clamped;
+    }
+    let max_dp = (f32::from(inset) * scale).floor();
+    if max_dp <= 0.0 {
+        return px(0.0);
+    }
+    let snapped_dp = (f32::from(clamped) * scale).round().max(1.0).min(max_dp);
+    px(snapped_dp / scale)
+}
+
+/// Paints a concentric outer keyline outside `visible` (in the shadow band) before the rounded
+/// clip runs. Overlaps `1dp` inward under `visible` so the rounded clip AA band never reveals a
+/// seam between the window edge and the outer keyline.
+#[allow(clippy::too_many_arguments)]
+fn paint_outer_border(
+    window: &mut Window,
+    visible: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    insets: Edges<Pixels>,
+    width: Pixels,
+    color: Hsla,
+    scale: f32,
+    rounded_clip_supported: bool,
+) {
+    if color.a <= 0.0 || width <= px(0.0) {
+        return;
+    }
+    let out = Edges {
+        top: snap_outer_width(width, insets.top, scale),
+        right: snap_outer_width(width, insets.right, scale),
+        bottom: snap_outer_width(width, insets.bottom, scale),
+        left: snap_outer_width(width, insets.left, scale),
+    };
+    if out.top <= px(0.0)
+        && out.right <= px(0.0)
+        && out.bottom <= px(0.0)
+        && out.left <= px(0.0)
+    {
+        return;
+    }
+    let overlap = if rounded_clip_supported {
+        device_pixel(scale)
+    } else {
+        px(0.0)
+    };
+    let outer_bounds = Bounds::from_corners(
+        point(visible.left() - out.left, visible.top() - out.top),
+        point(visible.right() + out.right, visible.bottom() + out.bottom),
+    );
+    let corner_radius = |r: Pixels, a: Pixels, b: Pixels| {
+        if r > px(0.0) && a > px(0.0) && b > px(0.0) {
+            r + a.max(b)
+        } else {
+            r
+        }
+    };
+    let outer_radii = Corners {
+        top_left: corner_radius(radii.top_left, out.top, out.left),
+        top_right: corner_radius(radii.top_right, out.top, out.right),
+        bottom_right: corner_radius(radii.bottom_right, out.bottom, out.right),
+        bottom_left: corner_radius(radii.bottom_left, out.bottom, out.left),
+    }
+    .clamp_radii_for_quad_size(outer_bounds.size);
+    let stroke_widths = Edges {
+        top: if out.top > px(0.0) {
+            out.top + overlap
+        } else {
+            px(0.0)
+        },
+        right: if out.right > px(0.0) {
+            out.right + overlap
+        } else {
+            px(0.0)
+        },
+        bottom: if out.bottom > px(0.0) {
+            out.bottom + overlap
+        } else {
+            px(0.0)
+        },
+        left: if out.left > px(0.0) {
+            out.left + overlap
+        } else {
+            px(0.0)
+        },
+    };
+    window.paint_quad(
+        gpui::outline(outer_bounds, color, Default::default())
+            .corner_radii(outer_radii)
+            .border_widths(stroke_widths),
+    );
+}
+
+/// Paints the inner window border inside `with_rounded_clip`, expanded outward by `1dp` so its
+/// outer edge is clipped solely by the group rounded clip (preventing underlying canvas bleed on
+/// curved corners while preserving the exact inner stroke boundary).
+fn paint_clipped_border(
+    window: &mut Window,
+    visible: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    border_widths: Edges<Pixels>,
+    border_color: Hsla,
+    scale: f32,
+) {
+    let bleed = device_pixel(scale);
+    let dilate = Edges {
+        top: if border_widths.top > px(0.0) {
+            bleed
+        } else {
+            px(0.0)
+        },
+        right: if border_widths.right > px(0.0) {
+            bleed
+        } else {
+            px(0.0)
+        },
+        bottom: if border_widths.bottom > px(0.0) {
+            bleed
+        } else {
+            px(0.0)
+        },
+        left: if border_widths.left > px(0.0) {
+            bleed
+        } else {
+            px(0.0)
+        },
+    };
+    let expanded_bounds = Bounds::from_corners(
+        point(visible.left() - dilate.left, visible.top() - dilate.top),
+        point(visible.right() + dilate.right, visible.bottom() + dilate.bottom),
+    );
+    let expanded_widths = Edges {
+        top: border_widths.top + dilate.top,
+        right: border_widths.right + dilate.right,
+        bottom: border_widths.bottom + dilate.bottom,
+        left: border_widths.left + dilate.left,
+    };
+    let expand_corner = |r: Pixels, a: Pixels, b: Pixels| {
+        if r > px(0.0) && a > px(0.0) && b > px(0.0) {
+            r + bleed
+        } else {
+            r
+        }
+    };
+    let expanded_radii = Corners {
+        top_left: expand_corner(radii.top_left, dilate.top, dilate.left),
+        top_right: expand_corner(radii.top_right, dilate.top, dilate.right),
+        bottom_right: expand_corner(radii.bottom_right, dilate.bottom, dilate.right),
+        bottom_left: expand_corner(radii.bottom_left, dilate.bottom, dilate.left),
+    };
+    window.paint_quad(
+        gpui::outline(expanded_bounds, border_color, Default::default())
+            .corner_radii(expanded_radii)
+            .border_widths(expanded_widths),
+    );
 }
 
 /// Single paint owner: shadow outside the group clip, content + border inside.
@@ -297,19 +467,30 @@ impl Element for Frame {
             let scale = window.scale_factor();
             let visible = snap_bounds_to_device(g.visible, scale);
             let radii = g.corner_radii.clamp_radii_for_quad_size(visible.size);
+            let rounded_clip_supported = window.is_rounded_clip_supported();
             if g.insets.top > px(0.0)
                 || g.insets.bottom > px(0.0)
                 || g.insets.left > px(0.0)
                 || g.insets.right > px(0.0)
             {
                 window.paint_drop_shadows(visible, radii, &self.style.shadows);
+                paint_outer_border(
+                    window,
+                    visible,
+                    radii,
+                    g.insets,
+                    self.style.outer_border_width,
+                    self.style.outer_border_color,
+                    scale,
+                    rounded_clip_supported,
+                );
             }
             let has_border = self.style.border_color.a > 0.0
                 && (g.border_widths.top > px(0.0)
                     || g.border_widths.right > px(0.0)
                     || g.border_widths.bottom > px(0.0)
                     || g.border_widths.left > px(0.0));
-            if window.is_rounded_clip_supported() {
+            if rounded_clip_supported {
                 state.1.bounds = visible;
                 state.1.radii = radii;
                 let border_color = self.style.border_color;
@@ -317,11 +498,7 @@ impl Element for Frame {
                 window.with_rounded_clip(&state.1, |w| {
                     self.child.paint(w, cx);
                     if has_border {
-                        w.paint_quad(
-                            gpui::outline(visible, border_color, Default::default())
-                                .corner_radii(radii)
-                                .border_widths(border_widths),
-                        );
+                        paint_clipped_border(w, visible, radii, border_widths, border_color, scale);
                     }
                 });
             } else {

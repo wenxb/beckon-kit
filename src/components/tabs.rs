@@ -27,6 +27,18 @@ impl Tabs {
         self
     }
 
+    /// Animate a sliding selection pill behind the active tab item.
+    pub fn sliding_indicator(mut self, enabled: bool) -> Self {
+        self.0 = self.0.sliding_indicator(enabled);
+        self
+    }
+
+    /// Refine the sliding indicator pill (background, shadow, corner radius, position/size).
+    pub fn indicator_style(mut self, style: StyleRefinement) -> Self {
+        self.0 = self.0.indicator_style(style);
+        self
+    }
+
     pub fn item_style(mut self, style: StyleRefinement) -> Self {
         self.0 = self.0.item_style(style);
         self

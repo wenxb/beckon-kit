@@ -29,20 +29,53 @@ impl Window {
         sigma: Pixels,
         saturation: f32,
     ) -> bool {
+        self.paint_backdrop_blur_feathered(bounds, corner_radii, sigma, saturation, Pixels::ZERO)
+    }
+
+    /// Filter previously painted scene content with explicit chroma saturation and
+    /// Gaussian SDF edge feathering (`feather` in logical pixels; `0px` keeps a sharp edge).
+    pub fn paint_backdrop_blur_feathered(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        sigma: Pixels,
+        saturation: f32,
+        feather: Pixels,
+    ) -> bool {
         self.invalidator.debug_assert_paint();
         let sigma_value = f32::from(sigma);
+        let feather_value = f32::from(feather);
         if !self.is_backdrop_blur_supported()
             || !sigma_value.is_finite()
             || !(0.0..=64.0).contains(&sigma_value)
             || sigma_value == 0.0
             || !saturation.is_finite()
             || !(0.0..=4.0).contains(&saturation)
+            || !feather_value.is_finite()
+            || !(0.0..=64.0).contains(&feather_value)
         {
             return false;
         }
         let content_mask = self.snapped_content_mask();
+        let scale = self.scale_factor();
         let bounds = self.cover_bounds(bounds);
-        if bounds.intersect(&content_mask.bounds).is_empty() || self.element_opacity() <= 0.0 {
+        let feather_scaled = feather.scale(scale);
+        let reach = if feather_scaled.0 > 0.0 {
+            (3.5 * feather_scaled.0).ceil()
+        } else {
+            0.0
+        };
+        let reach_bounds = Bounds::new(
+            crate::point(
+                bounds.origin.x - crate::ScaledPixels(reach),
+                bounds.origin.y - crate::ScaledPixels(reach),
+            ),
+            crate::size(
+                bounds.size.width + crate::ScaledPixels(reach * 2.0),
+                bounds.size.height + crate::ScaledPixels(reach * 2.0),
+            ),
+        );
+        if reach_bounds.intersect(&content_mask.bounds).is_empty() || self.element_opacity() <= 0.0 {
             return false;
         }
         self.next_frame.scene.insert_primitive(BackdropBlur {
@@ -50,11 +83,12 @@ impl Window {
             bounds,
             content_mask,
             corner_radii: corner_radii
-                .scale(self.scale_factor())
+                .scale(scale)
                 .clamp_radii_for_quad_size(bounds.size),
-            sigma: sigma.scale(self.scale_factor()),
+            sigma: sigma.scale(scale),
             opacity: self.element_opacity(),
             saturation,
+            feather: feather_scaled,
         });
         true
     }

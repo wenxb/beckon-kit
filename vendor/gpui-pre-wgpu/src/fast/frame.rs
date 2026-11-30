@@ -68,6 +68,20 @@ pub(crate) struct FrameState {
     path_batches: Vec<PathBatch>,
 }
 
+/// How a recorded frame finishes onto the final surface target.
+#[derive(Clone, Copy)]
+pub(crate) enum PresentTarget<'a> {
+    Direct,
+    Backdrop {
+        target_view: &'a wgpu::TextureView,
+        size: gpui::Size<gpui::DevicePixels>,
+        apply_display_trc: bool,
+    },
+    DisplayColor {
+        target_view: &'a wgpu::TextureView,
+    },
+}
+
 /// The GPU objects a frame is recorded with, borrowed from whoever owns them:
 /// the on-screen renderer, or the pixel tests' surfaceless harness.
 pub(crate) struct FrameTarget<'a> {
@@ -92,6 +106,7 @@ pub(crate) struct FrameTarget<'a> {
     pub(crate) path_sample_count: u32,
     pub(crate) premultiplied_alpha: bool,
     pub(crate) backdrop: Option<&'a crate::backdrop::BackdropRenderer>,
+    pub(crate) display_color: Option<&'a crate::display_color::DisplayColorPass>,
 }
 
 #[derive(Clone, Copy)]
@@ -158,6 +173,7 @@ impl FrameHost for WgpuRendererCore {
             path_sample_count: self.rendering_params.path_sample_count,
             premultiplied_alpha: self.fast_frame.globals.premultiplied_alpha(),
             backdrop: resources.backdrop.as_ref(),
+            display_color: Some(&resources.display_color),
         })
     }
 }
@@ -249,18 +265,10 @@ pub(crate) fn record_frame(
     renderer: &mut WgpuRendererCore,
     scene: &Scene,
     frame_view: &wgpu::TextureView,
-    target_view: &wgpu::TextureView,
-    size: gpui::Size<gpui::DevicePixels>,
-    use_backdrop: bool,
+    present: PresentTarget<'_>,
     clear_color: wgpu::Color,
 ) -> Result<wgpu::SubmissionIndex> {
-    record_into_with_backdrop(
-        renderer,
-        scene,
-        frame_view,
-        use_backdrop.then_some((target_view, size)),
-        clear_color,
-    )
+    record_into_with_present(renderer, scene, frame_view, present, clear_color)
 }
 
 /// Records `scene` into `frame_view`, cleared to `clear` first, and submits it.
@@ -271,14 +279,14 @@ pub(crate) fn record_into(
     frame_view: &wgpu::TextureView,
     clear: wgpu::Color,
 ) -> Result<wgpu::SubmissionIndex> {
-    record_into_with_backdrop(host, scene, frame_view, None, clear)
+    record_into_with_present(host, scene, frame_view, PresentTarget::Direct, clear)
 }
 
-fn record_into_with_backdrop(
+fn record_into_with_present(
     host: &mut impl FrameHost,
     scene: &Scene,
     frame_view: &wgpu::TextureView,
-    backdrop_present: Option<(&wgpu::TextureView, gpui::Size<gpui::DevicePixels>)>,
+    present: PresentTarget<'_>,
     clear: wgpu::Color,
 ) -> Result<wgpu::SubmissionIndex> {
     // The state is taken for the frame so that it can change while the host
@@ -286,14 +294,7 @@ fn record_into_with_backdrop(
     // which tells the frame's alpha mode by them.
     let mut state = std::mem::take(host.frame_state());
     std::mem::swap(&mut state.globals, &mut host.frame_state().globals);
-    let result = record_with(
-        host,
-        &mut state,
-        scene,
-        frame_view,
-        backdrop_present,
-        clear,
-    );
+    let result = record_with(host, &mut state, scene, frame_view, present, clear);
     std::mem::swap(&mut state.globals, &mut host.frame_state().globals);
     *host.frame_state() = state;
     result
@@ -304,7 +305,7 @@ fn record_with(
     state: &mut FrameState,
     scene: &Scene,
     frame_view: &wgpu::TextureView,
-    backdrop_present: Option<(&wgpu::TextureView, gpui::Size<gpui::DevicePixels>)>,
+    present: PresentTarget<'_>,
     clear: wgpu::Color,
 ) -> Result<wgpu::SubmissionIndex> {
     state.bind_groups.begin_frame();
@@ -359,7 +360,7 @@ fn record_with(
                 state,
                 scene,
                 frame_view,
-                backdrop_present,
+                present,
                 clear,
                 &rasters,
                 &raster_indices,
@@ -635,7 +636,7 @@ fn record(
     state: &FrameState,
     scene: &Scene,
     frame_view: &wgpu::TextureView,
-    backdrop_present: Option<(&wgpu::TextureView, gpui::Size<gpui::DevicePixels>)>,
+    present: PresentTarget<'_>,
     clear: wgpu::Color,
     rasters: &[raster::TileRaster],
     raster_indices: &[usize],
@@ -684,11 +685,32 @@ fn record(
                 msaa: target.path_msaa_view,
             },
             graph: &graph,
-            backdrop_size: backdrop_present.map(|(_, size)| size),
+            backdrop_size: match present {
+                PresentTarget::Backdrop { size, .. } => Some(size),
+                PresentTarget::Direct | PresentTarget::DisplayColor { .. } => None,
+            },
         },
     );
-    if let (Some(backdrop), Some((present_view, _))) = (target.backdrop, backdrop_present) {
-        backdrop.present(target.device, &mut encoder, present_view);
+    match present {
+        PresentTarget::Backdrop {
+            target_view,
+            apply_display_trc,
+            ..
+        } => {
+            if let Some(backdrop) = target.backdrop {
+                let color_bind_group = target
+                    .display_color
+                    .expect("display color pass")
+                    .bind_group(apply_display_trc);
+                backdrop.present(target.device, &mut encoder, color_bind_group, target_view);
+            }
+        }
+        PresentTarget::DisplayColor { target_view } => {
+            if let Some(display_color) = target.display_color {
+                display_color.present(target.device, &mut encoder, target_view);
+            }
+        }
+        PresentTarget::Direct => {}
     }
     target.queue.submit(std::iter::once(encoder.finish()))
 }

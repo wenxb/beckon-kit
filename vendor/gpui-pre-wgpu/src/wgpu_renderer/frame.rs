@@ -5,22 +5,14 @@ impl WgpuRendererCore {
         &mut self,
         scene: &Scene,
         frame_view: &wgpu::TextureView,
-        target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
-        use_backdrop: bool,
+        present: crate::fast::frame::PresentTarget<'_>,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
         if true {
-            return crate::fast::frame::record_frame(
-                self,
-                scene,
-                frame_view,
-                target_view,
-                size,
-                use_backdrop,
-                clear_color,
-            );
+            return crate::fast::frame::record_frame(self, scene, frame_view, present, clear_color);
         }
+        let use_backdrop = matches!(present, crate::fast::frame::PresentTarget::Backdrop { .. });
         let mut instance_offset = 0;
         let instance_bindings = self
             .write_instances(scene, &mut instance_offset)
@@ -227,13 +219,31 @@ impl WgpuRendererCore {
             }
         }
 
-        if use_backdrop {
-            let resources = self.resources();
-            resources
-                .backdrop
-                .as_ref()
-                .expect("backdrop capability")
-                .present(&resources.device, &mut encoder, target_view);
+        match present {
+            crate::fast::frame::PresentTarget::Backdrop {
+                target_view,
+                apply_display_trc,
+                ..
+            } => {
+                let resources = self.resources();
+                resources
+                    .backdrop
+                    .as_ref()
+                    .expect("backdrop capability")
+                    .present(
+                        &resources.device,
+                        &mut encoder,
+                        resources.display_color.bind_group(apply_display_trc),
+                        target_view,
+                    );
+            }
+            crate::fast::frame::PresentTarget::DisplayColor { target_view } => {
+                let resources = self.resources();
+                resources
+                    .display_color
+                    .present(&resources.device, &mut encoder, target_view);
+            }
+            crate::fast::frame::PresentTarget::Direct => {}
         }
         let submission = self
             .resources()

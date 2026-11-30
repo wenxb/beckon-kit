@@ -275,7 +275,7 @@ pub(crate) fn drawn_bounds(primitive: &Primitive) -> Bounds<ScaledPixels> {
 }
 
 /// The smallest rectangle holding `bounds` transformed by `matrix`.
-fn transformed_bounds(
+pub(crate) fn transformed_bounds(
     bounds: Bounds<ScaledPixels>,
     matrix: &TransformationMatrix,
 ) -> Bounds<ScaledPixels> {

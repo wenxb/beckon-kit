@@ -38,6 +38,10 @@ pub struct Slider {
     callback: Option<ChangeHandler>,
     commit: Option<ChangeHandler>,
     focus: Option<FocusHandle>,
+    track_height: Pixels,
+    thumb_radius: Pixels,
+    track_colors: Option<(gpui::Hsla, gpui::Hsla)>,
+    thumb_colors: Option<(gpui::Hsla, gpui::Hsla)>,
     style: StyleRefinement,
 }
 
@@ -57,8 +61,38 @@ impl Slider {
             callback: None,
             commit: None,
             focus: None,
+            track_height: px(4.0),
+            thumb_radius: px(7.0),
+            track_colors: None,
+            thumb_colors: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Customize slider track thickness (defaults to `4px`).
+    pub fn track_height(mut self, height: Pixels) -> Self {
+        assert!(f32::from(height).is_finite());
+        self.track_height = height.max(px(2.0));
+        self
+    }
+
+    /// Customize slider thumb radius (defaults to `7px`).
+    pub fn thumb_radius(mut self, radius: Pixels) -> Self {
+        assert!(f32::from(radius).is_finite());
+        self.thumb_radius = radius.max(px(4.0));
+        self
+    }
+
+    /// Override `(inactive_track, active_fill)` colors.
+    pub fn track_colors(mut self, inactive: gpui::Hsla, active: gpui::Hsla) -> Self {
+        self.track_colors = Some((inactive, active));
+        self
+    }
+
+    /// Override `(thumb_fill, thumb_border)` colors.
+    pub fn thumb_colors(mut self, fill: gpui::Hsla, border: gpui::Hsla) -> Self {
+        self.thumb_colors = Some((fill, border));
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -92,14 +126,15 @@ impl Styled for Slider {
 fn emit_pointer(
     drag: &Entity<DragState>,
     position: gpui::Point<Pixels>,
+    pad: Pixels,
     scale: SliderScale,
     callback: &Option<ChangeHandler>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let value = drag.update(cx, |drag, _| {
-        let width = (drag.bounds.size.width - px(16.0)).max(px(1.0));
-        let fraction = (position.x - drag.bounds.left() - px(8.0) - drag.grab_offset) / width;
+        let width = (drag.bounds.size.width - pad * 2.0).max(px(1.0));
+        let fraction = (position.x - drag.bounds.left() - pad - drag.grab_offset) / width;
         let value = scale.value_at(fraction);
         if drag.last_emitted == Some(value) {
             return None;
@@ -114,38 +149,56 @@ fn emit_pointer(
     }
 }
 
+#[derive(Clone, Copy)]
+struct TrackAppearance {
+    track_height: Pixels,
+    thumb_radius: Pixels,
+    track_colors: Option<(gpui::Hsla, gpui::Hsla)>,
+    thumb_colors: Option<(gpui::Hsla, gpui::Hsla)>,
+}
+
 fn paint_track(
     bounds: Bounds<Pixels>,
     fraction: f32,
     press: f32,
     colors: &Colors,
+    appearance: TrackAppearance,
     enabled: bool,
     window: &mut Window,
 ) {
-    let width = (bounds.size.width - px(16.0)).max(px(0.0));
-    let origin = bounds.origin + point(px(8.0), bounds.size.height / 2.0 - px(2.0));
+    let pad = appearance.thumb_radius + px(1.0);
+    let width = (bounds.size.width - pad * 2.0).max(px(0.0));
+    let track_h = appearance.track_height;
+    let half_h = track_h / 2.0;
+    let origin = bounds.origin + point(pad, bounds.size.height / 2.0 - half_h);
+    let (track_bg, active_fill) = appearance
+        .track_colors
+        .unwrap_or((colors.border, colors.info));
+    let (thumb_bg, thumb_border) = appearance
+        .thumb_colors
+        .unwrap_or((colors.elevated, colors.secondary));
     let active = if enabled {
-        colors.info
+        active_fill
     } else {
         colors.disabled
     };
     window.paint_quad(
-        fill(Bounds::new(origin, size(width, px(4.0))), colors.border).corner_radii(px(2.0)),
+        fill(Bounds::new(origin, size(width, track_h)), track_bg).corner_radii(half_h),
     );
     let x = width * fraction.clamp(0.0, 1.0);
-    window.paint_quad(fill(Bounds::new(origin, size(x, px(4.0))), active).corner_radii(px(2.0)));
-    let radius = px(7.0 + press);
+    window.paint_quad(fill(Bounds::new(origin, size(x, track_h)), active).corner_radii(half_h));
+    let radius = appearance.thumb_radius + px(press);
     window.paint_quad(
         fill(
             Bounds::new(
-                origin + point(x - radius, px(2.0) - radius),
+                origin + point(x - radius, half_h - radius),
                 size(radius * 2.0, radius * 2.0),
             ),
-            colors.elevated,
+            thumb_bg,
         )
         .corner_radii(radius)
         .border_widths(px(1.0))
-        .border_color(colors.secondary),
+        .border_color(thumb_border),
     );
 }
 
@@ -195,6 +248,7 @@ impl RenderOnce for Slider {
             .rounded(px(theme.metrics.control_radius))
             .border(px(theme.metrics.focus_width))
             .border_color(gpui::transparent_black());
+        let pad = self.thumb_radius + px(1.0);
         if enabled {
             let down_drag = drag.clone();
             let down_focus = focus.clone();
@@ -211,10 +265,10 @@ impl RenderOnce for Slider {
                     down_focus.focus(window, cx);
                     down_drag.update(cx, |drag, _| {
                         drag.active = true;
-                        let width = (drag.bounds.size.width - px(16.0)).max(px(1.0));
-                        let thumb = drag.bounds.left() + px(8.0) + width * drag.presentation;
+                        let width = (drag.bounds.size.width - pad * 2.0).max(px(1.0));
+                        let thumb = drag.bounds.left() + pad + width * drag.presentation;
                         let offset = event.position.x - thumb;
-                        drag.direct = offset.abs() <= px(8.0);
+                        drag.direct = offset.abs() <= pad;
                         drag.grab_offset = if drag.direct { offset } else { px(0.0) };
                         drag.origin = event.position;
                         drag.last_emitted = Some(value);
@@ -222,6 +276,7 @@ impl RenderOnce for Slider {
                     emit_pointer(
                         &down_drag,
                         event.position,
+                        pad,
                         scale,
                         &down_callback,
                         window,
@@ -292,6 +347,12 @@ impl RenderOnce for Slider {
         let callback = self.callback;
         let commit = self.commit;
         let colors = theme.colors.clone();
+        let appearance = TrackAppearance {
+            track_height: self.track_height,
+            thumb_radius: self.thumb_radius,
+            track_colors: self.track_colors,
+            thumb_colors: self.thumb_colors,
+        };
         element = element.child(
             canvas(
                 move |bounds, _, cx| {
@@ -301,7 +362,7 @@ impl RenderOnce for Slider {
                     })
                 },
                 move |bounds, _, window, _| {
-                    paint_track(bounds, fraction, press.0, &colors, enabled, window);
+                    paint_track(bounds, fraction, press.0, &colors, appearance, enabled, window);
                     if !enabled {
                         return;
                     }
@@ -323,6 +384,7 @@ impl RenderOnce for Slider {
                                 emit_pointer(
                                     &move_drag,
                                     event.position,
+                                    pad,
                                     scale,
                                     &move_callback,
                                     window,
@@ -336,7 +398,7 @@ impl RenderOnce for Slider {
                             && event.button == MouseButton::Left
                             && drag.read(cx).active
                         {
-                            emit_pointer(&drag, event.position, scale, &callback, window, cx);
+                            emit_pointer(&drag, event.position, pad, scale, &callback, window, cx);
                             let last = drag.update(cx, |drag, _| {
                                 drag.active = false;
                                 drag.last_emitted.take()

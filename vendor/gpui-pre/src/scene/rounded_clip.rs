@@ -86,8 +86,29 @@ pub struct RoundedClipBoundary {
 
 impl Scene {
     pub(crate) fn push_rounded_clip(&mut self, clip: &RoundedClip, scale: f32) {
+        let scaled_clip = if let Some((anchor_sp, s)) = self.paint_scale
+            && (s - 1.0).abs() > 1e-4
+        {
+            let inv = if scale > 0.0 { 1.0 / scale } else { 1.0 };
+            let anchor_px = crate::point(crate::px(anchor_sp.x.0 * inv), crate::px(anchor_sp.y.0 * inv));
+            RoundedClip {
+                id: clip.id,
+                bounds: crate::Bounds {
+                    origin: anchor_px + (clip.bounds.origin - anchor_px) * s,
+                    size: crate::size(clip.bounds.size.width * s, clip.bounds.size.height * s),
+                },
+                radii: crate::Corners {
+                    top_left: clip.radii.top_left * s,
+                    top_right: clip.radii.top_right * s,
+                    bottom_right: clip.radii.bottom_right * s,
+                    bottom_left: clip.radii.bottom_left * s,
+                },
+            }
+        } else {
+            clip.clone()
+        };
         self.paint_operations
-            .push(PaintOperation::StartRoundedClip(clip.clone(), scale));
+            .push(PaintOperation::StartRoundedClip(scaled_clip, scale));
     }
     pub(crate) fn pop_rounded_clip(&mut self) {
         self.paint_operations.push(PaintOperation::EndRoundedClip);

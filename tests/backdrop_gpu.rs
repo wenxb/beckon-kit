@@ -44,8 +44,8 @@ fn gpu_blurs_live_quads_without_an_image_and_keeps_foreground_sharp() {
         "high-frequency detail must be filtered"
     );
     assert!(
-        (170..205).contains(&values[0]),
-        "black/white mix must be filtered in linear space: {}",
+        (118..138).contains(&values[0]),
+        "black/white mix must be filtered in sRGB display space: {}",
         values[0]
     );
     assert_eq!(pixels.get_pixel(10, 28).0, [255, 255, 255, 255]);
@@ -74,7 +74,7 @@ fn changed_scene_updates_in_the_same_frame_and_multiple_regions_have_distinct_un
         for x in [28, 92] {
             let pixel = pixels.get_pixel(x, 44);
             assert!(
-                pixel[channel] > 170 && pixel[channel] < 205,
+                pixel[channel] > 118 && pixel[channel] < 138,
                 "region at {x} must reflect the current scene: {pixel:?}"
             );
             assert_eq!(pixel[(channel + 1) % 3], 0);
@@ -103,7 +103,7 @@ fn rounded_output_and_content_mask_do_not_clip_the_sampling_halo() {
         "rounded corner must not receive blur"
     );
     assert!(
-        pixels.get_pixel(25, 48)[0] > 150,
+        pixels.get_pixel(25, 48)[0] > 105,
         "white outside the output bounds must contribute to blur"
     );
     assert_eq!(
@@ -160,7 +160,7 @@ fn large_and_fractional_sigma_prefilter_every_source_pixel_without_aliasing() {
             if sigma >= 10.0 {
                 let pixel = pixels.get_pixel(64, 48);
                 assert!(
-                    pixel[0].abs_diff(188) <= 3,
+                    pixel[0].abs_diff(128) <= 3,
                     "sigma={sigma}, phase={offset}: {pixel:?}"
                 );
             }
@@ -217,7 +217,7 @@ fn replayed_blur_uses_current_background_and_nested_blur_sees_prior_foreground()
     let pixels = render(renderer.as_mut(), &mut scene, 128, 96);
     let first = pixels.get_pixel(32, 44);
     assert!(
-        first[1].abs_diff(188) <= 3 && first[0] == 0 && first[2] == 0,
+        first[1].abs_diff(128) <= 3 && first[0] == 0 && first[2] == 0,
         "replay must sample current green: {first:?}"
     );
     let nested = pixels.get_pixel(58, 44);
@@ -349,4 +349,107 @@ fn backdrop_saturation_enhances_chroma_and_zero_desaturates_to_gray() {
         gray[0].abs_diff(gray[1]) <= 2 && gray[1].abs_diff(gray[2]) <= 2,
         "saturation=0.0 should produce neutral gray: {gray:?}"
     );
+}
+
+#[test]
+fn display_color_lut_models_gamma_without_affecting_headless_srgb_capture() {
+    fn build_icc(color_space: &[u8; 4], trc_tag: &[u8]) -> Vec<u8> {
+        let sigs: [&[u8; 4]; 3] = [b"rTRC", b"gTRC", b"bTRC"];
+        let mut out = vec![0u8; 132 + sigs.len() * 12];
+        out[16..20].copy_from_slice(color_space);
+        out[20..24].copy_from_slice(b"XYZ ");
+        out[128..132].copy_from_slice(&(sigs.len() as u32).to_be_bytes());
+        for (i, sig) in sigs.into_iter().enumerate() {
+            let offset = out.len() as u32;
+            let len = trc_tag.len() as u32;
+            out.extend_from_slice(trc_tag);
+            while !out.len().is_multiple_of(4) {
+                out.push(0);
+            }
+            let dir = 132 + i * 12;
+            out[dir..dir + 4].copy_from_slice(sig);
+            out[dir + 4..dir + 8].copy_from_slice(&offset.to_be_bytes());
+            out[dir + 8..dir + 12].copy_from_slice(&len.to_be_bytes());
+        }
+        out
+    }
+
+    let mut para0 = Vec::from(*b"para\0\0\0\0\0\0\0\0");
+    para0.extend_from_slice(&0x0002_3333_i32.to_be_bytes());
+    let icc_gamma22 = build_icc(b"RGB ", &para0);
+    let lut = std::sync::Arc::new(
+        gpui_wgpu::DisplayColorLut::from_icc_profile(&icc_gamma22).expect("gamma 2.2 LUT"),
+    );
+
+    let mut para_srgb = Vec::from(*b"para\0\0\0\0\0\x03\0\0");
+    for p in [2.4_f64, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045] {
+        para_srgb.extend_from_slice(&((p * 65536.0).round() as i32).to_be_bytes());
+    }
+    assert!(
+        gpui_wgpu::DisplayColorLut::from_icc_profile(&build_icc(b"RGB ", &para_srgb)).is_none()
+    );
+    assert!(gpui_wgpu::DisplayColorLut::from_icc_profile(&build_icc(b"CMYK", &para0)).is_none());
+
+    let mut curv_table = Vec::from(*b"curv\0\0\0\0");
+    curv_table.extend_from_slice(&257u32.to_be_bytes());
+    for i in 0..257 {
+        let y = ((i as f64 / 256.0).powf(2.2) * 65535.0).round() as u16;
+        curv_table.extend_from_slice(&y.to_be_bytes());
+    }
+    let curv_lut = std::sync::Arc::new(
+        gpui_wgpu::DisplayColorLut::from_icc_profile(&build_icc(b"RGB ", &curv_table))
+            .expect("curv table LUT"),
+    );
+
+    let mut renderer = gpui_wgpu::WgpuHeadlessRenderer::new_with_transparency(true)
+        .expect("transparent headless GPU renderer");
+    let mut scene = Scene::default();
+    scene.insert_primitive(quad(
+        bounds(0.0, 0.0, 16.0, 32.0),
+        gpui::rgb(0x1e2024).into(),
+    ));
+    scene.insert_primitive(quad(
+        bounds(16.0, 0.0, 16.0, 32.0),
+        gpui::rgb(0x26292e).into(),
+    ));
+    scene.finish();
+
+    let sz = size(DevicePixels(48), DevicePixels(32));
+    let canonical = renderer
+        .render_scene_to_image(&scene, sz)
+        .expect("canonical sRGB headless render");
+    assert_eq!(canonical.get_pixel(8, 16).0, [0x1e, 0x20, 0x24, 0xff]);
+    assert_eq!(canonical.get_pixel(40, 16).0, [0, 0, 0, 0]);
+
+    let displayed = renderer
+        .render_scene_with_display_color_to_image(&scene, sz, Some(lut.clone()))
+        .expect("display LUT GPU render");
+    assert_eq!(displayed.get_pixel(8, 16).0, [0x23, 0x25, 0x29, 0xff]);
+    assert_eq!(displayed.get_pixel(24, 16).0, [0x2a, 0x2d, 0x32, 0xff]);
+    assert_eq!(displayed.get_pixel(40, 16).0, [0, 0, 0, 0]);
+
+    let displayed_curv = renderer
+        .render_scene_with_display_color_to_image(&scene, sz, Some(curv_lut))
+        .expect("curv LUT GPU render");
+    assert_eq!(displayed_curv.get_pixel(8, 16).0, [0x23, 0x25, 0x29, 0xff]);
+
+    // Also verify Display TRC works seamlessly through BackdropRenderer::present
+    let mut blur_scene = Scene::default();
+    blur_scene.insert_primitive(quad(
+        bounds(0.0, 0.0, 32.0, 32.0),
+        gpui::rgb(0x1e2024).into(),
+    ));
+    blur_scene.insert_primitive(blur(bounds(4.0, 4.0, 24.0, 24.0), 4.0));
+    blur_scene.finish();
+    let displayed_blur = renderer
+        .render_scene_with_display_color_to_image(&blur_scene, sz, Some(lut))
+        .expect("display LUT backdrop GPU render");
+    assert_eq!(displayed_blur.get_pixel(16, 16).0, [0x23, 0x25, 0x29, 0xff]);
+    assert_eq!(displayed_blur.get_pixel(40, 16).0, [0, 0, 0, 0]);
+
+    // Subsequent normal headless captures must remain canonical sRGB
+    let post_capture = renderer
+        .render_scene_to_image(&scene, sz)
+        .expect("post capture sRGB");
+    assert_eq!(post_capture.get_pixel(8, 16).0, [0x1e, 0x20, 0x24, 0xff]);
 }

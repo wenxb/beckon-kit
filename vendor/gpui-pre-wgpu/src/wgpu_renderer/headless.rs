@@ -113,6 +113,15 @@ impl WgpuHeadlessRenderer {
     }
 
     fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
+        self.render_with_display_trc(scene, size, false)
+    }
+
+    fn render_with_display_trc(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+        apply_display_trc: bool,
+    ) -> anyhow::Result<()> {
         self.check_gpu_errors()?;
         self.ensure_render_target(size)?;
         let view = self
@@ -126,9 +135,36 @@ impl WgpuHeadlessRenderer {
         } else {
             wgpu::Color::BLACK
         };
-        self.core
-            .render_frame(scene, &view, size, self.transparent, clear)?;
+        self.core.render_frame(
+            scene,
+            &view,
+            size,
+            self.transparent,
+            clear,
+            apply_display_trc,
+        )?;
         Ok(())
+    }
+
+    /// Renders `scene` with an active display TRC LUT during presentation so
+    /// tests can exercise swapchain-only 1D LUT conversion on the real GPU.
+    pub fn render_scene_with_display_color_to_image(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+        lut: Option<Arc<crate::DisplayColorLut>>,
+    ) -> anyhow::Result<image::RgbaImage> {
+        self.core
+            .resources
+            .display_color
+            .set_lut(&self.core.resources.queue, lut);
+        let result = self.render_with_display_trc(scene, size, true);
+        self.core
+            .resources
+            .display_color
+            .set_lut(&self.core.resources.queue, None);
+        result?;
+        self.read_image()
     }
 
     /// Copies the current render target back to the CPU. Dimensions come from the

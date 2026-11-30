@@ -1117,6 +1117,7 @@ impl FrameHost for Harness {
             path_sample_count: self.rendering_params.path_sample_count,
             premultiplied_alpha: false,
             backdrop: None,
+            display_color: None,
         })
     }
 }

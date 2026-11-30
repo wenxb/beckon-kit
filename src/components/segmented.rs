@@ -1,17 +1,26 @@
-use gpui::Refineable;
-use gpui::{
-    App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, Role, SharedString,
-    StyleRefinement, Styled, Window, div, prelude::*, px,
-};
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::{element::Semantic, interaction::control_focus, theme::Theme};
+use gpui::Refineable;
+use gpui::{
+    AnyElement, AnyView, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StyleRefinement, Styled, Window, canvas, div, prelude::*, px,
+};
 
-#[derive(Debug, Clone)]
+use crate::{
+    element::Semantic,
+    interaction::control_focus,
+    theme::{Theme, control_transition},
+};
+
+type TooltipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
+
 pub struct Segment {
     pub id: SharedString,
     pub label: SharedString,
     pub disabled: bool,
+    icon: Option<AnyElement>,
+    tooltip: Option<TooltipBuilder>,
 }
 
 impl Segment {
@@ -20,6 +29,8 @@ impl Segment {
             id: id.into(),
             label: label.into(),
             disabled: false,
+            icon: None,
+            tooltip: None,
         }
     }
 
@@ -27,6 +38,24 @@ impl Segment {
         self.disabled = disabled;
         self
     }
+
+    /// Replace the visible label with a custom icon element while preserving `label` for ARIA.
+    pub fn icon(mut self, icon: impl IntoElement) -> Self {
+        self.icon = Some(icon.into_any_element());
+        self
+    }
+
+    /// Attach a custom GPUI tooltip view builder to this segment item.
+    pub fn tooltip(mut self, builder: impl Fn(&mut Window, &mut App) -> AnyView + 'static) -> Self {
+        self.tooltip = Some(Rc::new(builder));
+        self
+    }
+}
+
+#[derive(Default)]
+struct SegSlideLayout {
+    track_origin: Option<(f32, f32)>,
+    slots: HashMap<SharedString, (f32, f32, f32, f32)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -54,6 +83,8 @@ pub struct SegmentedControl {
     style: StyleRefinement,
     item_style: StyleRefinement,
     selected_style: StyleRefinement,
+    sliding_indicator: bool,
+    indicator_style: StyleRefinement,
 }
 
 impl SegmentedControl {
@@ -85,7 +116,21 @@ impl SegmentedControl {
             style: StyleRefinement::default(),
             item_style: StyleRefinement::default(),
             selected_style: StyleRefinement::default(),
+            sliding_indicator: false,
+            indicator_style: StyleRefinement::default(),
         }
+    }
+
+    /// Animate a sliding selection pill behind the active segment item.
+    pub fn sliding_indicator(mut self, enabled: bool) -> Self {
+        self.sliding_indicator = enabled;
+        self
+    }
+
+    /// Refine the sliding indicator pill (background, shadow, corner radius, top/height).
+    pub fn indicator_style(mut self, style: StyleRefinement) -> Self {
+        self.indicator_style = style;
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -155,6 +200,7 @@ impl RenderOnce for SegmentedControl {
             })
             .aria_label(self.label)
             .debug_selector(move || selector)
+            .relative()
             .flex()
             .items_center()
             .gap(px(2.0))
@@ -169,6 +215,65 @@ impl RenderOnce for SegmentedControl {
             } else {
                 transparent
             });
+        let slide_layout = (self.sliding_indicator && !underline).then(|| {
+            window.use_keyed_state((self.id.clone(), "seg-slide-layout"), cx, |_, _| {
+                SegSlideLayout::default()
+            })
+        });
+        let active_slot = slide_layout
+            .as_ref()
+            .and_then(|ent| ent.read(cx).slots.get(&self.selected).copied())
+            .filter(|&(_, _, w, h)| w > 1.0 && h > 1.0);
+        if let Some(layout_ent) = &slide_layout {
+            let track_ent = layout_ent.clone();
+            container = container.child(
+                canvas(
+                    move |b, _, cx| {
+                        let x = f32::from(b.origin.x);
+                        let y = f32::from(b.origin.y);
+                        if track_ent
+                            .read(cx)
+                            .track_origin
+                            .is_none_or(|(px0, py0)| (px0 - x).abs() > 0.25 || (py0 - y).abs() > 0.25)
+                        {
+                            track_ent.update(cx, |st, _| {
+                                st.track_origin = Some((x, y));
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+            if let Some((tx, ty, tw, th)) = active_slot {
+                let pill_x = control_transition(
+                    (self.id.clone(), "seg-slide-x"),
+                    tx,
+                    self.disabled,
+                    window,
+                    cx,
+                );
+                let pill_w = control_transition(
+                    (self.id.clone(), "seg-slide-w"),
+                    tw,
+                    self.disabled,
+                    window,
+                    cx,
+                );
+                let mut pill = div()
+                    .id((self.id.clone(), "active-pill"))
+                    .absolute()
+                    .top(px(ty))
+                    .left(px(pill_x))
+                    .w(px(pill_w))
+                    .h(px(th))
+                    .rounded(px(theme.metrics.control_radius + 1.0))
+                    .bg(theme.colors.selection);
+                pill.style().refine(&self.indicator_style);
+                container = container.child(pill);
+            }
+        }
         if interactive {
             let focused = focus.clone();
             let selected = self.selected.clone();
@@ -211,8 +316,10 @@ impl RenderOnce for SegmentedControl {
             } else {
                 theme.colors.secondary
             };
+            let use_sliding_bg = self.sliding_indicator && !underline && active_slot.is_some();
             let mut item = div()
                 .id((self.id.clone(), segment.id.clone()))
+                .relative()
                 .role(if self.tab_semantics {
                     Role::Tab
                 } else {
@@ -262,13 +369,58 @@ impl RenderOnce for SegmentedControl {
                 } else {
                     gpui::FontWeight::NORMAL
                 })
-                .when(selected && !underline, |element| {
+                .when(selected && !underline && !use_sliding_bg, |element| {
                     element.bg(theme.colors.selection)
                 })
-                .child(div().truncate().child(segment.label));
+                .when_some(segment.tooltip, |el, tip| {
+                    el.tooltip(move |w, cx| tip(w, cx))
+                })
+                .child(match segment.icon {
+                    Some(icon_el) => icon_el,
+                    None => div().truncate().child(segment.label).into_any_element(),
+                });
+            if let Some(layout_ent) = &slide_layout {
+                let slot_ent = layout_ent.clone();
+                let seg_id = segment.id.clone();
+                item = item.child(
+                    canvas(
+                        move |b, _, cx| {
+                            let Some((tx, ty)) = slot_ent.read(cx).track_origin else {
+                                return;
+                            };
+                            let w = f32::from(b.size.width);
+                            let h = f32::from(b.size.height);
+                            if w <= 1.0 || h <= 1.0 {
+                                return;
+                            }
+                            let rel_x = (f32::from(b.origin.x) - tx).max(0.0);
+                            let rel_y = (f32::from(b.origin.y) - ty).max(0.0);
+                            let prev = slot_ent.read(cx).slots.get(&seg_id).copied();
+                            if prev.is_none_or(|(px0, py0, pw0, ph0)| {
+                                (px0 - rel_x).abs() > 0.25
+                                    || (py0 - rel_y).abs() > 0.25
+                                    || (pw0 - w).abs() > 0.25
+                                    || (ph0 - h).abs() > 0.25
+                            }) {
+                                slot_ent.update(cx, |st, cx| {
+                                    st.slots.insert(seg_id.clone(), (rel_x, rel_y, w, h));
+                                    cx.notify();
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            }
             item.style().refine(&self.item_style);
             if selected {
                 item.style().refine(&self.selected_style);
+                if use_sliding_bg {
+                    item.style().background = None;
+                    item.style().box_shadow = None;
+                }
             }
             if disabled {
                 item = item.text_color(theme.colors.disabled);

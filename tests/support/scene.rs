@@ -27,6 +27,7 @@ pub fn blur(bounds: Bounds<ScaledPixels>, sigma: f32) -> BackdropBlur {
         sigma: ScaledPixels(sigma),
         opacity: 1.0,
         saturation: 1.0,
+        feather: ScaledPixels(0.0),
     }
 }
 

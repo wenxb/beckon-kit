@@ -53,6 +53,8 @@ pub struct Select {
     disabled: bool,
     focus: Option<FocusHandle>,
     callback: Option<ChangeHandler>,
+    trigger_variant: ButtonVariant,
+    trailing_chevron: bool,
     style: StyleRefinement,
 }
 
@@ -72,8 +74,20 @@ impl Select {
             disabled: false,
             focus: None,
             callback: None,
+            trigger_variant: ButtonVariant::Outline,
+            trailing_chevron: false,
             style: StyleRefinement::default(),
         }
+    }
+
+    pub fn trigger_variant(mut self, variant: ButtonVariant) -> Self {
+        self.trigger_variant = variant;
+        self
+    }
+
+    pub fn trailing_chevron(mut self, trailing: bool) -> Self {
+        self.trailing_chevron = trailing;
+        self
     }
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
@@ -212,30 +226,34 @@ impl RenderOnce for Select {
             .or_else(|| self.options.iter().position(|item| !item.disabled))
             .unwrap_or(0);
         let trigger_focus = focus.clone();
-        root = root.child(
-            Button::new((self.id.clone(), "trigger"), label)
-                .variant(ButtonVariant::Outline)
-                .disabled(disabled)
-                .focus_handle(&focus)
-                .w_full()
-                .justify_between()
-                .leading(Icon::new(if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                }))
-                .on_click(move |event, window, cx| {
-                    if matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                        return;
-                    }
-                    trigger_focus.focus(window, cx);
-                    toggle.update(cx, |state, _| {
-                        state.open = !state.open;
-                        state.active = first;
-                    });
-                    window.refresh();
-                }),
-        );
+        let chevron = Icon::new(if open {
+            IconName::ChevronUp
+        } else {
+            IconName::ChevronDown
+        });
+        let mut trigger_btn = Button::new((self.id.clone(), "trigger"), label)
+            .variant(self.trigger_variant)
+            .disabled(disabled)
+            .focus_handle(&focus)
+            .w_full()
+            .justify_between()
+            .on_click(move |event, window, cx| {
+                if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                    return;
+                }
+                trigger_focus.focus(window, cx);
+                toggle.update(cx, |state, _| {
+                    state.open = !state.open;
+                    state.active = first;
+                });
+                window.refresh();
+            });
+        trigger_btn = if self.trailing_chevron {
+            trigger_btn.trailing(chevron)
+        } else {
+            trigger_btn.leading(chevron)
+        };
+        root = root.child(trigger_btn);
         let geometry = popup.clone();
         root = root.child(
             canvas(
