@@ -181,7 +181,7 @@ pub(crate) fn before_dispatch(window: &mut Window, cx: &mut App, event: &Platfor
         _ => None,
     };
     let reaches: &dyn Fn(&Window, &Layer) -> bool = match event {
-        PlatformInput::ScrollWheel(_) => return,
+        PlatformInput::ScrollWheel(_) | PlatformInput::MouseRelativeMove(_) => return,
         PlatformInput::KeyDown(_)
         | PlatformInput::KeyUp(_)
         | PlatformInput::ModifiersChanged(_) => &focus_inside,

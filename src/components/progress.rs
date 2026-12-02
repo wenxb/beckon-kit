@@ -38,15 +38,15 @@ impl Styled for ProgressBar {
 impl RenderOnce for ProgressBar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let selector = self.id.to_string();
+        let id = self.id;
         let mut element = div()
-            .id(self.id)
+            .id(id.clone())
             .role(Role::ProgressIndicator)
             .aria_label(self.label)
             .aria_numeric_value(f64::from(self.fraction))
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(1.0)
-            .debug_selector(move || selector)
+            .debug_selector(|| id.to_string())
             .w_full()
             .h(px(4.0))
             .rounded_full()

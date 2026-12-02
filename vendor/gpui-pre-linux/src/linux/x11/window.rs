@@ -889,6 +889,8 @@ pub(crate) struct X11Window(pub X11WindowStatePtr);
 
 impl Drop for X11Window {
     fn drop(&mut self) {
+        let client_for_unlock = self.0.state.borrow().client.clone();
+        client_for_unlock.set_pointer_lock(self.0.x_window, false);
         let mut state = self.0.state.borrow_mut();
 
         if let Some(parent) = state.parent.as_ref() {
@@ -1513,6 +1515,16 @@ impl PlatformWindow for X11Window {
                 px(reply.win_y as f32 / scale_factor),
             )
         })
+    }
+
+    fn set_pointer_lock(&self, locked: bool) -> bool {
+        let client = self.0.state.borrow().client.clone();
+        client.set_pointer_lock(self.0.x_window, locked)
+    }
+
+    fn is_pointer_locked(&self) -> bool {
+        let client = self.0.state.borrow().client.clone();
+        client.is_pointer_locked(self.0.x_window)
     }
 
     fn modifiers(&self) -> Modifiers {

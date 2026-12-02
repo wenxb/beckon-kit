@@ -32,10 +32,8 @@ pub(crate) fn control_transition<T: SpringTarget>(
     window: &mut Window,
     cx: &mut App,
 ) -> T::Output {
-    let now = cx.background_executor().now();
-    let immediate = immediate || cx.reduce_motion();
     let next = target.target();
-    let state = window.use_keyed_state(id, cx, |_, _| {
+    let state = window.use_keyed_state(id, cx, |_, cx| {
         (
             Transition {
                 from: next,
@@ -43,9 +41,20 @@ pub(crate) fn control_transition<T: SpringTarget>(
                 target: next,
                 elapsed: TRANSITION,
             },
-            now,
+            cx.background_executor().now(),
         )
     });
+    {
+        let (transition, _) = state.read(cx);
+        if transition.target == next
+            && transition.value == next
+            && transition.elapsed >= TRANSITION
+        {
+            return target.resolve(transition.value);
+        }
+    }
+    let now = cx.background_executor().now();
+    let immediate = immediate || cx.reduce_motion();
     let (value, running) = state.update(cx, |(transition, updated_at), _| {
         transition.sample(now.duration_since(*updated_at));
         *updated_at = now;

@@ -181,6 +181,13 @@ struct ScrollAxisState {
     scroll_value: Option<f32>,
 }
 
+struct X11PointerLock {
+    x_window: xproto::Window,
+    anchor: (i16, i16),
+    saved_pos: (i16, i16),
+    restore_saved_pos: bool,
+}
+
 pub struct X11ClientState {
     /// A weak pointer to this state, for event-loop callbacks registered by its methods.
     this: X11ClientStatePtr,
@@ -232,6 +239,7 @@ pub struct X11ClientState {
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
     pub(crate) invisible_cursor_cache: Option<xproto::Cursor>,
     pub(crate) cursor_hidden_window: Option<xproto::Window>,
+    pointer_lock: Option<X11PointerLock>,
 
     pointer_device_states: BTreeMap<xinput::DeviceId, PointerDeviceState>,
 
@@ -246,6 +254,26 @@ pub struct X11ClientState {
 }
 
 impl X11ClientState {
+    fn release_pointer_lock(&mut self, restore_cursor_pos: bool) {
+        let Some(lock) = self.pointer_lock.take() else {
+            return;
+        };
+        let _ = self.xcb_connection.ungrab_pointer(x11rb::CURRENT_TIME);
+        if restore_cursor_pos && lock.restore_saved_pos {
+            let _ = self.xcb_connection.warp_pointer(
+                x11rb::NONE,
+                lock.x_window,
+                0,
+                0,
+                0,
+                0,
+                lock.saved_pos.0,
+                lock.saved_pos.1,
+            );
+        }
+        let _ = self.xcb_connection.flush();
+    }
+
     fn effective_display_lut(&self) -> Option<std::sync::Arc<gpui_wgpu::DisplayColorLut>> {
         if let Some(lut) = &self.x11_icc_profile {
             return lut.clone();
@@ -268,11 +296,115 @@ impl X11ClientStatePtr {
         self.0.upgrade().map(X11Client)
     }
 
+    pub fn set_pointer_lock(&self, x_window: xproto::Window, locked: bool) -> bool {
+        let Some(client) = self.get_client() else {
+            return false;
+        };
+        let mut state = client.0.borrow_mut();
+        if !locked {
+            if state
+                .pointer_lock
+                .as_ref()
+                .is_some_and(|lock| lock.x_window == x_window)
+            {
+                state.release_pointer_lock(true);
+            }
+            return false;
+        }
+        if state
+            .pointer_lock
+            .as_ref()
+            .is_some_and(|lock| lock.x_window == x_window)
+        {
+            return true;
+        }
+        if state.pointer_lock.is_some() {
+            state.release_pointer_lock(true);
+        }
+        let Ok(geom) = get_reply(
+            || "X11 GetGeometry failed for pointer lock",
+            state.xcb_connection.get_geometry(x_window),
+        ) else {
+            return false;
+        };
+        let (saved_pos, restore_saved_pos) = get_reply(
+            || "X11 QueryPointer failed for pointer lock",
+            state.xcb_connection.query_pointer(x_window),
+        )
+        .ok()
+        .map_or(((0, 0), false), |reply| {
+            let inside = reply.win_x >= 0
+                && reply.win_y >= 0
+                && (reply.win_x as u16) < geom.width
+                && (reply.win_y as u16) < geom.height;
+            ((reply.win_x, reply.win_y), inside)
+        });
+        let anchor = ((geom.width / 2) as i16, (geom.height / 2) as i16);
+        let cursor = state
+            .get_or_create_invisible_cursor()
+            .unwrap_or(x11rb::NONE);
+        let grab_ok = get_reply(
+            || "X11 GrabPointer failed for pointer lock",
+            state.xcb_connection.grab_pointer(
+                true,
+                x_window,
+                xproto::EventMask::POINTER_MOTION
+                    | xproto::EventMask::BUTTON_PRESS
+                    | xproto::EventMask::BUTTON_RELEASE,
+                xproto::GrabMode::ASYNC,
+                xproto::GrabMode::ASYNC,
+                x_window,
+                cursor,
+                x11rb::CURRENT_TIME,
+            ),
+        )
+        .is_ok_and(|reply| reply.status == xproto::GrabStatus::SUCCESS);
+        if !grab_ok {
+            return false;
+        }
+        let _ = state.xcb_connection.warp_pointer(
+            x11rb::NONE,
+            x_window,
+            0,
+            0,
+            0,
+            0,
+            anchor.0,
+            anchor.1,
+        );
+        let _ = state.xcb_connection.flush();
+        state.pointer_lock = Some(X11PointerLock {
+            x_window,
+            anchor,
+            saved_pos,
+            restore_saved_pos,
+        });
+        true
+    }
+
+    pub fn is_pointer_locked(&self, x_window: xproto::Window) -> bool {
+        self.get_client().is_some_and(|client| {
+            client
+                .0
+                .borrow()
+                .pointer_lock
+                .as_ref()
+                .is_some_and(|lock| lock.x_window == x_window)
+        })
+    }
+
     pub fn drop_window(&self, x_window: u32) {
         let Some(client) = self.get_client() else {
             return;
         };
         let mut state = client.0.borrow_mut();
+        if state
+            .pointer_lock
+            .as_ref()
+            .is_some_and(|lock| lock.x_window == x_window)
+        {
+            state.release_pointer_lock(false);
+        }
 
         if let Some(window_ref) = state.windows.remove(&x_window)
             && let Some(RefreshState::PeriodicRefresh {
@@ -585,6 +717,7 @@ impl X11Connection {
                 cursor_cache: HashMap::default(),
                 cursor_hidden_window: None,
                 invisible_cursor_cache: None,
+                pointer_lock: None,
 
                 pointer_device_states,
 
@@ -1164,6 +1297,13 @@ impl X11Client {
                 }
                 state.pre_edit_text.take();
                 state.restore_cursor_after_hide();
+                if state
+                    .pointer_lock
+                    .as_ref()
+                    .is_some_and(|lock| lock.x_window == event.event)
+                {
+                    state.release_pointer_lock(true);
+                }
                 drop(state);
                 self.reset_ime();
                 window.handle_ime_delete();
@@ -1473,9 +1613,41 @@ impl X11Client {
                 );
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
+                let locked_relative = if event.valuator_mask[0] & 3 != 0
+                    && let Some(lock) = state.pointer_lock.as_ref()
+                    && lock.x_window == window.x_window
+                {
+                    let scale = state.scale_factor;
+                    let dx_px = f32::from(position.x) * scale - lock.anchor.0 as f32;
+                    let dy_px = f32::from(position.y) * scale - lock.anchor.1 as f32;
+                    if dx_px.abs() >= 0.5 || dy_px.abs() >= 0.5 {
+                        let _ = state.xcb_connection.warp_pointer(
+                            x11rb::NONE,
+                            lock.x_window,
+                            0,
+                            0,
+                            0,
+                            0,
+                            lock.anchor.0,
+                            lock.anchor.1,
+                        );
+                        let _ = state.xcb_connection.flush();
+                        Some(Some(point(px(dx_px / scale), px(dy_px / scale))))
+                    } else {
+                        Some(None)
+                    }
+                } else {
+                    None
+                };
                 drop(state);
 
-                if event.valuator_mask[0] & 3 != 0 {
+                if let Some(delta_opt) = locked_relative {
+                    if let Some(delta) = delta_opt {
+                        window.handle_input(PlatformInput::MouseRelativeMove(
+                            gpui::MouseRelativeMoveEvent { delta, modifiers },
+                        ));
+                    }
+                } else if event.valuator_mask[0] & 3 != 0 {
                     window.handle_input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
                         position,
                         pressed_button,

@@ -42,6 +42,12 @@ impl std::ops::Deref for WindowsWindow {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct WindowsPointerLock {
+    pub saved_pos: POINT,
+    pub anchor_screen: POINT,
+}
+
 pub struct WindowsWindowState {
     pub origin: Cell<Point<Pixels>>,
     pub logical_size: Cell<Size<Pixels>>,
@@ -78,6 +84,7 @@ pub struct WindowsWindowState {
     pub current_cursor: Cell<Option<HCURSOR>>,
     /// Shared with [`WindowsPlatformState::cursor_visible`].
     pub cursor_visible: Arc<AtomicBool>,
+    pub(crate) pointer_lock: Cell<Option<WindowsPointerLock>>,
     pub nc_button_pressed: Cell<Option<u32>>,
 
     pub display: Cell<WindowsDisplay>,
@@ -182,6 +189,7 @@ impl WindowsWindowState {
             click_state,
             current_cursor: Cell::new(current_cursor),
             cursor_visible,
+            pointer_lock: Cell::new(None),
             nc_button_pressed: Cell::new(nc_button_pressed),
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
@@ -197,6 +205,67 @@ impl WindowsWindowState {
     #[inline]
     pub(crate) fn is_fullscreen(&self) -> bool {
         self.fullscreen.get().is_some()
+    }
+
+    pub(crate) fn set_pointer_lock_inner(&self, locked: bool, restore_cursor: bool) -> bool {
+        if !locked {
+            if let Some(lock) = self.pointer_lock.take() {
+                unsafe {
+                    let _ = ClipCursor(None);
+                    if restore_cursor {
+                        let _ = SetCursorPos(lock.saved_pos.x, lock.saved_pos.y);
+                    }
+                }
+            }
+            return false;
+        }
+        if self.pointer_lock.get().is_some() {
+            return true;
+        }
+        unsafe {
+            let mut saved_pos = POINT::default();
+            if GetCursorPos(&mut saved_pos).is_err() {
+                return false;
+            }
+            let mut client_rect = RECT::default();
+            if GetClientRect(self.hwnd, &mut client_rect).is_err() {
+                return false;
+            }
+            let mut tl = POINT {
+                x: client_rect.left,
+                y: client_rect.top,
+            };
+            let mut br = POINT {
+                x: client_rect.right,
+                y: client_rect.bottom,
+            };
+            if !ClientToScreen(self.hwnd, &mut tl).as_bool()
+                || !ClientToScreen(self.hwnd, &mut br).as_bool()
+                || br.x <= tl.x
+                || br.y <= tl.y
+            {
+                return false;
+            }
+            let screen_rect = RECT {
+                left: tl.x,
+                top: tl.y,
+                right: br.x,
+                bottom: br.y,
+            };
+            if ClipCursor(Some(&screen_rect)).is_err() {
+                return false;
+            }
+            let anchor_screen = POINT {
+                x: (screen_rect.left + screen_rect.right) / 2,
+                y: (screen_rect.top + screen_rect.bottom) / 2,
+            };
+            let _ = SetCursorPos(anchor_screen.x, anchor_screen.y);
+            self.pointer_lock.set(Some(WindowsPointerLock {
+                saved_pos,
+                anchor_screen,
+            }));
+            true
+        }
     }
 
     pub(crate) fn is_maximized(&self) -> bool {
@@ -700,6 +769,14 @@ impl PlatformWindow for WindowsWindow {
             point
         };
         logical_point(point.x as f32, point.y as f32, scale_factor)
+    }
+
+    fn set_pointer_lock(&self, locked: bool) -> bool {
+        self.state.set_pointer_lock_inner(locked, true)
+    }
+
+    fn is_pointer_locked(&self) -> bool {
+        self.state.pointer_lock.get().is_some()
     }
 
     fn modifiers(&self) -> Modifiers {

@@ -18,6 +18,7 @@ pub type PopoverSide = OverlaySide;
 pub type PopoverAlign = OverlayAlign;
 
 type CloseHandler = Rc<dyn Fn(&(), &mut Window, &mut App)>;
+type ContentBuilder = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 struct PopoverState {
     was_open: bool,
@@ -63,6 +64,7 @@ pub struct Popover {
     panel_bounds_sink: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
     on_close: Option<CloseHandler>,
     children: Vec<AnyElement>,
+    content_builders: Vec<ContentBuilder>,
     style: StyleRefinement,
 }
 
@@ -90,6 +92,7 @@ impl Popover {
             panel_bounds_sink: None,
             on_close: None,
             children: Vec::new(),
+            content_builders: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -111,6 +114,16 @@ impl Popover {
 
     pub fn content(mut self, content: impl IntoElement) -> Self {
         self.children.push(content.into_any_element());
+        self
+    }
+
+    /// Lazily builds body content only when `open || keep_mounted`, avoiding work while hidden.
+    pub fn content_with<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.content_builders
+            .push(Box::new(move |window, cx| build(window, cx).into_any_element()));
         self
     }
 
@@ -275,38 +288,58 @@ fn dismiss_popover(
     window.refresh();
 }
 
+fn escape_dismiss_handler(
+    state: Entity<PopoverState>,
+    restore_focus: bool,
+    auto_focus: bool,
+    focus: FocusHandle,
+    on_close: Option<CloseHandler>,
+) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        if !event.keystroke.modifiers.modified() && event.keystroke.key.as_str() == "escape" {
+            dismiss_popover(&state, restore_focus, auto_focus, &focus, &on_close, window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+}
+
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::current(cx);
         let state_entity =
             window.use_keyed_state((self.id.clone(), "popover-state"), cx, |_, cx| {
                 PopoverState::new(cx)
             });
-        let popup_focus = self
-            .focus
-            .clone()
-            .unwrap_or_else(|| state_entity.read(cx).popup_focus.clone())
-            .tab_stop(false);
+        let mounted = self.open || self.keep_mounted;
+        let was_open = state_entity.read(cx).was_open;
+        let popup_focus = (mounted || was_open).then(|| {
+            self.focus
+                .clone()
+                .unwrap_or_else(|| state_entity.read(cx).popup_focus.clone())
+                .tab_stop(false)
+        });
         let trigger_sink = state_entity.read(cx).trigger_bounds.clone();
 
         if self.open {
-            if !state_entity.read(cx).was_open {
+            if !was_open {
                 state_entity.update(cx, |state, inner_cx| {
                     if self.restore_focus {
                         state.focus_restore.capture(window, inner_cx);
                     }
                     state.was_open = true;
                 });
-                if self.auto_focus && !popup_focus.contains_focused(window, cx) {
-                    popup_focus.focus(window, cx);
+                let focus = popup_focus.as_ref().expect("popup_focus when open");
+                if self.auto_focus && !focus.contains_focused(window, cx) {
+                    focus.focus(window, cx);
                 }
             }
-        } else if state_entity.read(cx).was_open {
+        } else if was_open {
+            let focus = popup_focus.as_ref().expect("popup_focus when closing");
             close_and_restore(
                 &state_entity,
                 self.restore_focus,
                 self.auto_focus,
-                &popup_focus,
+                focus,
                 window,
                 cx,
             );
@@ -315,64 +348,57 @@ impl RenderOnce for Popover {
         let has_trigger = self.trigger.is_some();
         let mut anchor_box = div().id((self.id.clone(), "anchor"));
         if let Some(trigger) = self.trigger {
-            let sink = trigger_sink.clone();
-            anchor_box = anchor_box
-                .relative()
-                .flex()
-                .items_center()
-                .child(trigger)
-                .child(
+            anchor_box = anchor_box.relative().flex().items_center().child(trigger);
+            if mounted {
+                let sink = trigger_sink.clone();
+                anchor_box = anchor_box.child(
                     canvas(move |bounds, _, _| sink.set(Some(bounds)), |_, _, _, _| {})
                         .absolute()
                         .size_full(),
                 );
+            }
         } else {
             trigger_sink.set(None);
             anchor_box = anchor_box.absolute().size_0();
         }
 
         if self.open && self.dismiss_on_escape && has_trigger {
-            let key_state = state_entity.clone();
-            let restore_focus = self.restore_focus;
-            let auto_focus = self.auto_focus;
-            let key_focus = popup_focus.clone();
-            let on_close = self.on_close.clone();
+            let key_focus = popup_focus.clone().expect("popup_focus when open");
             anchor_box = anchor_box.key_context("BeckonKitPopover").capture_key_down(
-                move |event, window, cx| {
-                    if !event.keystroke.modifiers.modified()
-                        && event.keystroke.key.as_str() == "escape"
-                    {
-                        dismiss_popover(
-                            &key_state,
-                            restore_focus,
-                            auto_focus,
-                            &key_focus,
-                            &on_close,
-                            window,
-                            cx,
-                        );
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                },
+                escape_dismiss_handler(
+                    state_entity.clone(),
+                    self.restore_focus,
+                    self.auto_focus,
+                    key_focus,
+                    self.on_close.clone(),
+                ),
             );
         }
 
-        if self.open || self.keep_mounted {
+        if mounted {
+            let theme = Theme::current(cx);
+            let popup_focus = popup_focus.expect("popup_focus when mounted");
+            let mut children = self.children;
+            if !self.content_builders.is_empty() {
+                children.reserve(self.content_builders.len());
+                for build in self.content_builders {
+                    children.push(build(window, cx));
+                }
+            }
             let content_node: AnyElement = if self.use_default_surface {
                 let mut surface = Surface::new((self.id.clone(), "surface"))
                     .material(self.material)
                     .gap(px(4.0))
                     .p(px(6.0))
                     .rounded(px(theme.metrics.control_radius.max(8.0)))
-                    .children(self.children);
+                    .children(children);
                 if let Some(backdrop) = self.backdrop {
                     surface = surface.shared_backdrop(backdrop);
                 }
                 surface.style().refine(&self.style);
                 surface.into_any_element()
             } else {
-                let mut raw = div().children(self.children);
+                let mut raw = div().children(children);
                 raw.style().refine(&self.style);
                 raw.into_any_element()
             };
@@ -390,10 +416,9 @@ impl RenderOnce for Popover {
                 content_node
             };
 
-            let selector = self.id.to_string();
             let mut panel = div()
                 .id(self.id.clone())
-                .debug_selector(move || selector)
+                .debug_selector(|| self.id.to_string())
                 .key_context("BeckonKitPopover")
                 .role(Role::Dialog)
                 .track_focus(&popup_focus)
@@ -410,28 +435,13 @@ impl RenderOnce for Popover {
                     .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
 
                 if self.dismiss_on_escape {
-                    let key_state = state_entity.clone();
-                    let restore_focus = self.restore_focus;
-                    let auto_focus = self.auto_focus;
-                    let key_focus = popup_focus.clone();
-                    let on_close = self.on_close.clone();
-                    panel = panel.capture_key_down(move |event, window, cx| {
-                        if !event.keystroke.modifiers.modified()
-                            && event.keystroke.key.as_str() == "escape"
-                        {
-                            dismiss_popover(
-                                &key_state,
-                                restore_focus,
-                                auto_focus,
-                                &key_focus,
-                                &on_close,
-                                window,
-                                cx,
-                            );
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    });
+                    panel = panel.capture_key_down(escape_dismiss_handler(
+                        state_entity.clone(),
+                        self.restore_focus,
+                        self.auto_focus,
+                        popup_focus.clone(),
+                        self.on_close.clone(),
+                    ));
                 }
 
                 if self.dismiss_on_outside_click {

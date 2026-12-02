@@ -8,11 +8,13 @@ struct Params {
     corners: vec4<f32>,
     effect: vec4<f32>, // sigma, opacity, sRGB target, saturation
     feather: vec4<f32>, // edge feather sigma in physical pixels, reserved x3
+    mask_rect: vec4<f32>, // optional atlas mask tile rect (x, y, w, h); w == 0 disables mask
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var snapshot: texture_2d<f32>;
+@group(0) @binding(3) var mask_tex: texture_2d<f32>;
 
 @vertex
 fn vs_fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -106,12 +108,32 @@ fn coverage(position: vec2<f32>) -> f32 {
     return clamp(0.5 - distance, 0.0, 1.0);
 }
 
+fn mask_coverage(position: vec2<f32>) -> f32 {
+    if (params.mask_rect.z <= 0.0 || params.mask_rect.w <= 0.0) {
+        return 1.0;
+    }
+    let uv = (position - params.bounds.xy) / max(params.bounds.zw, vec2<f32>(1.0));
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+        return 0.0;
+    }
+    let coord = params.mask_rect.xy + uv * params.mask_rect.zw - 0.5;
+    let lo = vec2<i32>(params.mask_rect.xy);
+    let hi = vec2<i32>(params.mask_rect.xy + params.mask_rect.zw) - vec2<i32>(1);
+    let base = vec2<i32>(floor(coord));
+    let frac = fract(coord);
+    let a00 = textureLoad(mask_tex, clamp(base, lo, hi), 0).a;
+    let a10 = textureLoad(mask_tex, clamp(base + vec2<i32>(1, 0), lo, hi), 0).a;
+    let a01 = textureLoad(mask_tex, clamp(base + vec2<i32>(0, 1), lo, hi), 0).a;
+    let a11 = textureLoad(mask_tex, clamp(base + vec2<i32>(1, 1), lo, hi), 0).a;
+    return mix(mix(a00, a10, frac.x), mix(a01, a11, frac.x), frac.y);
+}
+
 @fragment
 fn fs_composite(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     if (any(position.xy < params.clip.xy) || any(position.xy >= params.clip.zw)) {
         discard;
     }
-    let amount = coverage(position.xy) * fast_clip_coverage(position.xy) * params.effect.y;
+    let amount = coverage(position.xy) * mask_coverage(position.xy) * fast_clip_coverage(position.xy) * params.effect.y;
     if (amount == 0.0) {
         discard;
     }

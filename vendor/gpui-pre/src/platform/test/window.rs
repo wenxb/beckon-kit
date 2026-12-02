@@ -63,6 +63,7 @@ pub(crate) struct TestWindowState {
     appearance: WindowAppearance,
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
+    pointer_locked: bool,
 }
 
 #[derive(Clone)]
@@ -143,6 +144,7 @@ impl TestWindow {
             appearance: WindowAppearance::Light,
             external_drag_files: Vec::new(),
             start_external_drag_result: false,
+            pointer_locked: false,
         })))
     }
     pub fn simulate_scheduled_frame(&self) -> bool {
@@ -435,6 +437,15 @@ impl PlatformWindow for TestWindow {
 
     fn mouse_position(&self) -> Point<Pixels> {
         Point::default()
+    }
+
+    fn set_pointer_lock(&self, locked: bool) -> bool {
+        self.0.lock().pointer_locked = locked;
+        locked
+    }
+
+    fn is_pointer_locked(&self) -> bool {
+        self.0.lock().pointer_locked
     }
 
     fn modifiers(&self) -> crate::Modifiers {

@@ -3484,6 +3484,18 @@ impl Window {
         self.mouse_position
     }
 
+    /// Requests locking the pointer in place so it cannot leave this window,
+    /// streaming relative deltas via [`MouseRelativeMoveEvent`].
+    /// Returns `true` when the platform accepted the lock request.
+    pub fn set_pointer_lock(&self, locked: bool) -> bool {
+        self.platform_window.set_pointer_lock(locked)
+    }
+
+    /// Returns whether pointer lock is currently active or armed on this window.
+    pub fn is_pointer_locked(&self) -> bool {
+        self.platform_window.is_pointer_locked()
+    }
+
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
     /// events will be routed to listeners that check this hitbox's `is_hovered` status,
     /// regardless of actual hit testing. This enables drag operations that continue
@@ -5858,7 +5870,9 @@ impl Window {
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseRelativeMove(_)
+            | PlatformInput::MouseDown(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
@@ -5880,6 +5894,10 @@ impl Window {
                 self.modifiers = mouse_move.modifiers;
                 crate::fast::layers::hover_freeze::on_mouse_move(self, mouse_move.position);
                 PlatformInput::MouseMove(mouse_move)
+            }
+            PlatformInput::MouseRelativeMove(relative_move) => {
+                self.modifiers = relative_move.modifiers;
+                PlatformInput::MouseRelativeMove(relative_move)
             }
             PlatformInput::MouseDown(mouse_down) => {
                 self.mouse_position = mouse_down.position;

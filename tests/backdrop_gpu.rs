@@ -453,3 +453,64 @@ fn display_color_lut_models_gamma_without_affecting_headless_srgb_capture() {
         .expect("post capture sRGB");
     assert_eq!(post_capture.get_pixel(8, 16).0, [0x1e, 0x20, 0x24, 0xff]);
 }
+
+#[test]
+fn masked_backdrop_blur_only_filters_opaque_mask_pixels() {
+    use gpui::{AtlasKey, ImageId, RenderImageParams};
+    use std::borrow::Cow;
+
+    let mut renderer =
+        gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer for masked blur");
+    let atlas = renderer.sprite_atlas();
+
+    // 64x64 BGRA mask: left half (x < 32) opaque alpha=255, right half (x >= 32) transparent alpha=0.
+    let mask_w = 64usize;
+    let mask_h = 64usize;
+    let mut mask_bytes = vec![0u8; mask_w * mask_h * 4];
+    for y in 0..mask_h {
+        for x in 0..32 {
+            let idx = (y * mask_w + x) * 4;
+            mask_bytes[idx..idx + 4].copy_from_slice(&[255, 255, 255, 255]);
+        }
+    }
+    let tile = atlas
+        .get_or_insert_with(
+            AtlasKey::from(RenderImageParams {
+                image_id: ImageId(9_999_001),
+                frame_index: 0,
+            }),
+            &mut || {
+                Ok(Some((
+                    size(DevicePixels(mask_w as i32), DevicePixels(mask_h as i32)),
+                    Cow::Borrowed(&mask_bytes),
+                )))
+            },
+        )
+        .expect("upload mask tile")
+        .expect("tile");
+
+    let mut scene = stripes(0, gpui::rgb(0xffffff).into());
+    let mut masked_blur = blur(bounds(32.0, 32.0, 64.0, 64.0), 8.0);
+    masked_blur.mask_tile = Some(tile);
+    scene.insert_primitive(masked_blur);
+    scene.finish();
+
+    let img = renderer
+        .render_scene_to_image(&scene, size(DevicePixels(128), DevicePixels(128)))
+        .expect("render masked blur");
+
+    // Left half of the blur rect (x=40..56, inside opaque mask) must be blurred to mid-gray.
+    let blurred_a = img.get_pixel(44, 64).0[0];
+    let blurred_b = img.get_pixel(45, 64).0[0];
+    assert!(
+        (90..=165).contains(&blurred_a) && (90..=165).contains(&blurred_b),
+        "masked-in region should be smoothly blurred to mid-gray, got {blurred_a}, {blurred_b}"
+    );
+    // Right half of the blur rect (x=72..88, transparent mask) must remain razor-sharp stripes (0 vs 255).
+    let sharp_even = img.get_pixel(72, 64).0[0];
+    let sharp_odd = img.get_pixel(73, 64).0[0];
+    assert!(
+        sharp_even.abs_diff(sharp_odd) > 240,
+        "masked-out region must stay unblurred sharp stripes, got {sharp_even} vs {sharp_odd}"
+    );
+}

@@ -93,7 +93,9 @@ impl RenderOnce for Canvas {
         let input = window.use_keyed_state((self.id.clone(), "canvas-input"), cx, |_, _| {
             Input::default()
         });
-        input.update(cx, |input, _| input.transform = self.scene.transform);
+        if input.read(cx).transform != self.scene.transform {
+            input.update(cx, |input, _| input.transform = self.scene.transform);
+        }
         let focus = control_focus(self.id.clone(), self.focus, window, cx);
         let down_input = input.clone();
         let down_compiled = compiled.clone();
@@ -101,16 +103,16 @@ impl RenderOnce for Canvas {
         let wheel_input = input.clone();
         let wheel_compiled = compiled.clone();
         let wheel_callback = self.callback.clone();
-        let selector = self.id.to_string();
         let ring = theme.colors.focus;
         let width = px(self.scene.width);
         let height = px(self.scene.height);
+        let id = self.id;
         let mut element = div()
-            .id(self.id)
+            .id(id.clone())
             .role(Role::Image)
             .aria_label(self.label)
             .aria_description(compiled.read(cx).alternative.clone())
-            .debug_selector(move || selector)
+            .debug_selector(|| id.to_string())
             .key_context("BeckonKitCanvas")
             .track_focus(&focus)
             .tab_index(0)
@@ -164,8 +166,12 @@ impl RenderOnce for Canvas {
         element = element.child(
             canvas(
                 move |bounds, _, cx| {
-                    bounds_input.update(cx, |input, _| input.bounds = bounds);
-                    bounds_compiled.update(cx, |compiled, _| compiled.place(bounds.origin));
+                    if bounds_input.read(cx).bounds != bounds {
+                        bounds_input.update(cx, |input, _| input.bounds = bounds);
+                    }
+                    if bounds_compiled.read(cx).paint_origin() != bounds.origin {
+                        bounds_compiled.update(cx, |compiled, _| compiled.place(bounds.origin));
+                    }
                 },
                 move |bounds, _, window, cx| {
                     compiled.update(cx, |compiled, cx| compiled.paint(bounds, window, cx));

@@ -1,6 +1,6 @@
-use crate::{Bounds, ContentMask, Corners, DrawOrder, Primitive, ScaledPixels};
+use crate::{AtlasTile, Bounds, ContentMask, Corners, DrawOrder, Primitive, ScaledPixels};
 
-/// A rounded region that filters the scene already drawn behind it.
+/// A rounded or alpha-masked region that filters the scene already drawn behind it.
 /// No refraction, distortion, image asset or desktop capture is involved.
 #[derive(Debug, Clone, Copy)]
 pub struct BackdropBlur {
@@ -20,6 +20,8 @@ pub struct BackdropBlur {
     pub saturation: f32,
     /// Optional Gaussian edge feathering standard deviation in physical pixels (`0.0` = sharp edge).
     pub feather: ScaledPixels,
+    /// Optional sprite-atlas alpha mask restricting where the filtered backdrop composites.
+    pub mask_tile: Option<AtlasTile>,
 }
 
 impl From<BackdropBlur> for Primitive {

@@ -668,6 +668,7 @@ pub(crate) struct MacWindowState {
     background_appearance: WindowBackgroundAppearance,
     cursor_style: CursorStyle,
     cursor_visible: Arc<AtomicBool>,
+    pointer_locked: bool,
     frame_source: Option<WindowFrameSource>,
     pub(crate) renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -1105,6 +1106,7 @@ impl MacWindow {
                 background_appearance: WindowBackgroundAppearance::Opaque,
                 cursor_style: CursorStyle::Arrow,
                 cursor_visible,
+                pointer_locked: false,
                 frame_source: None,
                 renderer: renderer::new_renderer(
                     renderer_context,
@@ -1384,6 +1386,12 @@ impl MacWindow {
 impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
+        if this.pointer_locked {
+            this.pointer_locked = false;
+            unsafe {
+                let _ = cg_associate_mouse_and_cursor(true);
+            }
+        }
         // `accesskit_macos::SubclassingAdapter::for_window` strong-retains the
         // window's content view, and that content view keeps the `GPUIView` it
         // hosts alive. Together with the `Arc<Mutex<MacWindowState>>` parked in
@@ -1670,6 +1678,24 @@ impl PlatformWindow for MacWindow {
                 .mouseLocationOutsideOfEventStream()
         };
         convert_mouse_position(position, self.content_size().height)
+    }
+
+    fn set_pointer_lock(&self, locked: bool) -> bool {
+        let mut this = self.0.lock();
+        if this.pointer_locked == locked {
+            return locked;
+        }
+        let ok = unsafe { cg_associate_mouse_and_cursor(!locked) };
+        if !locked {
+            this.pointer_locked = false;
+            return false;
+        }
+        this.pointer_locked = ok;
+        ok
+    }
+
+    fn is_pointer_locked(&self) -> bool {
+        self.0.lock().pointer_locked
     }
 
     fn modifiers(&self) -> Modifiers {
@@ -2847,6 +2873,18 @@ pub(crate) extern "C" fn handle_view_event(this: &Object, _: Sel, native_event: 
     let event = unsafe { platform_input_from_native(native_event, Some(window_height)) };
 
     if let Some(mut event) = event {
+        if lock.pointer_locked
+            && let PlatformInput::MouseMove(mm) = &event
+        {
+            let (dx, dy) = unsafe { (native_event.deltaX() as f32, native_event.deltaY() as f32) };
+            if dx == 0.0 && dy == 0.0 {
+                return;
+            }
+            event = PlatformInput::MouseRelativeMove(gpui::MouseRelativeMoveEvent {
+                delta: point(px(dx), px(dy)),
+                modifiers: mm.modifiers,
+            });
+        }
         // AppKit unhides the cursor on the next mouse movement; mirror that here.
         if matches!(
             event,
@@ -3189,8 +3227,15 @@ fn report_display_change(window_state: &Arc<Mutex<MacWindowState>>) {
 extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) {
     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
-    let lock = window_state.lock();
+    let mut lock = window_state.lock();
     let is_active = unsafe { lock.native_window.isKeyWindow() == YES };
+
+    if !is_active && lock.pointer_locked {
+        lock.pointer_locked = false;
+        unsafe {
+            let _ = cg_associate_mouse_and_cursor(true);
+        }
+    }
 
     // AppKit also unhides the cursor on activation changes, so mirror that here.
     lock.cursor_visible.store(true, Ordering::Relaxed);
@@ -3996,6 +4041,13 @@ extern "C" fn toggle_tab_bar(this: &Object, _sel: Sel, _id: id) {
             window_state.lock().toggle_tab_bar_callback = Some(callback);
         }
     }
+}
+
+unsafe fn cg_associate_mouse_and_cursor(connected: bool) -> bool {
+    unsafe extern "C" {
+        fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
+    }
+    unsafe { CGAssociateMouseAndMouseCursorPosition(u32::from(connected)) == 0 }
 }
 
 #[cfg(test)]

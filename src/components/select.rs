@@ -116,15 +116,18 @@ impl Styled for Select {
     }
 }
 
-fn close(popup: &Entity<Popup>, window: &mut Window, cx: &mut App) {
-    popup.update(cx, |popup, _| popup.open = false);
-    window.refresh();
+fn close(popup: &Entity<Popup>, cx: &mut App) {
+    popup.update(cx, |popup, cx| {
+        if popup.open {
+            popup.open = false;
+            cx.notify();
+        }
+    });
 }
 
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let selector = self.id.to_string();
         let focus = crate::interaction::control_focus(self.id.clone(), self.focus, window, cx);
         let popup = window.use_keyed_state((self.id.clone(), "select-popup"), cx, |_, _| {
             Popup::default()
@@ -140,7 +143,7 @@ impl RenderOnce for Select {
             .options
             .iter()
             .position(|item| Some(&item.value) == self.selected.as_ref());
-        if disabled || (popup.read(cx).open && !focus.is_focused(window)) {
+        if popup.read(cx).open && (disabled || !focus.is_focused(window)) {
             popup.update(cx, |state, _| state.open = false);
         }
         let open = popup.read(cx).open;
@@ -158,7 +161,7 @@ impl RenderOnce for Select {
             .aria_label(self.label)
             .aria_value(label.clone())
             .aria_expanded(open)
-            .debug_selector(move || selector)
+            .debug_selector(|| self.id.to_string())
             .relative()
             .w_full();
         if !disabled {
@@ -175,10 +178,10 @@ impl RenderOnce for Select {
                     let key = event.keystroke.key.as_str();
                     let state = key_popup.read(cx);
                     if key == "escape" && state.open {
-                        close(&key_popup, window, cx);
+                        close(&key_popup, cx);
                     } else if matches!(key, "enter" | "space") && state.open {
                         let index = state.active;
-                        close(&key_popup, window, cx);
+                        close(&key_popup, cx);
                         if let Some(item) = options.get(index).filter(|item| !item.disabled)
                             && let Some(callback) = &callback
                         {
@@ -200,11 +203,11 @@ impl RenderOnce for Select {
                                 _ => position,
                             }]
                         };
-                        key_popup.update(cx, |state, _| {
+                        key_popup.update(cx, |state, cx| {
                             state.active = next;
                             state.open = true;
+                            cx.notify();
                         });
-                        window.refresh();
                     } else {
                         return;
                     }
@@ -242,11 +245,11 @@ impl RenderOnce for Select {
                     return;
                 }
                 trigger_focus.focus(window, cx);
-                toggle.update(cx, |state, _| {
+                toggle.update(cx, |state, cx| {
                     state.open = !state.open;
                     state.active = first;
+                    cx.notify();
                 });
-                window.refresh();
             });
         trigger_btn = if self.trailing_chevron {
             trigger_btn.trailing(chevron)
@@ -257,7 +260,11 @@ impl RenderOnce for Select {
         let geometry = popup.clone();
         root = root.child(
             canvas(
-                move |bounds, _, cx| geometry.update(cx, |state, _| state.bounds = bounds),
+                move |bounds, _, cx| {
+                    if geometry.read(cx).bounds != bounds {
+                        geometry.update(cx, |state, _| state.bounds = bounds);
+                    }
+                },
                 |_, _, _, _| {},
             )
             .absolute()
@@ -284,9 +291,9 @@ impl RenderOnce for Select {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_mouse_down_out(move |event, window, cx| {
+                .on_mouse_down_out(move |event, _, cx| {
                     if !bounds.contains(&event.position) {
-                        close(&outside, window, cx);
+                        close(&outside, cx);
                     }
                 });
             for (index, item) in self.options.into_iter().enumerate() {
@@ -324,7 +331,7 @@ impl RenderOnce for Select {
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, window, cx| {
-                            close(&state, window, cx);
+                            close(&state, cx);
                             focus.focus(window, cx);
                             if let Some(callback) = &callback {
                                 callback(&item.value, window, cx);

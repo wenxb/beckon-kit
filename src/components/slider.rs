@@ -131,7 +131,7 @@ fn emit_pointer(
     callback: &Option<ChangeHandler>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> bool {
     let value = drag.update(cx, |drag, _| {
         let width = (drag.bounds.size.width - pad * 2.0).max(px(1.0));
         let fraction = (position.x - drag.bounds.left() - pad - drag.grab_offset) / width;
@@ -142,10 +142,13 @@ fn emit_pointer(
         drag.last_emitted = Some(value);
         Some(value)
     });
-    if let Some(value) = value
-        && let Some(callback) = callback
-    {
-        callback(&value, window, cx);
+    if let Some(value) = value {
+        if let Some(callback) = callback {
+            callback(&value, window, cx);
+        }
+        true
+    } else {
+        false
     }
 }
 
@@ -210,7 +213,7 @@ impl RenderOnce for Slider {
         let enabled = !self.disabled;
         let drag =
             window.use_keyed_state((self.id.clone(), "drag"), cx, |_, _| DragState::default());
-        if !enabled {
+        if !enabled && drag.read(cx).active {
             drag.update(cx, |drag, _| drag.active = false);
         }
         let active = drag.read(cx).active;
@@ -230,9 +233,9 @@ impl RenderOnce for Slider {
             cx,
         );
         let focus = control_focus(self.id.clone(), self.focus, window, cx);
-        let selector = self.id.to_string();
+        let id = self.id;
         let mut element = div()
-            .id(self.id)
+            .id(id.clone())
             .key_context("BeckonKitSlider")
             .role(Role::Slider)
             .aria_label(self.label)
@@ -241,7 +244,7 @@ impl RenderOnce for Slider {
             .aria_min_numeric_value(scale.min())
             .aria_max_numeric_value(scale.max())
             .aria_numeric_value_step(scale.step())
-            .debug_selector(move || selector)
+            .debug_selector(|| id.to_string())
             .w_full()
             .min_w(px(48.0))
             .h(px(theme.metrics.control_height))
@@ -263,7 +266,7 @@ impl RenderOnce for Slider {
                 .focus_visible(move |style| style.border_color(ring))
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     down_focus.focus(window, cx);
-                    down_drag.update(cx, |drag, _| {
+                    down_drag.update(cx, |drag, cx| {
                         drag.active = true;
                         let width = (drag.bounds.size.width - pad * 2.0).max(px(1.0));
                         let thumb = drag.bounds.left() + pad + width * drag.presentation;
@@ -272,6 +275,7 @@ impl RenderOnce for Slider {
                         drag.grab_offset = if drag.direct { offset } else { px(0.0) };
                         drag.origin = event.position;
                         drag.last_emitted = Some(value);
+                        cx.notify();
                     });
                     emit_pointer(
                         &down_drag,
@@ -282,7 +286,6 @@ impl RenderOnce for Slider {
                         window,
                         cx,
                     );
-                    window.refresh();
                     cx.stop_propagation();
                 })
                 .on_key_down(move |event, window, cx| {
@@ -356,10 +359,15 @@ impl RenderOnce for Slider {
         element = element.child(
             canvas(
                 move |bounds, _, cx| {
-                    bounds_drag.update(cx, |drag, _| {
-                        drag.bounds = bounds;
-                        drag.presentation = fraction.clamp(0.0, 1.0);
-                    })
+                    let presentation = fraction.clamp(0.0, 1.0);
+                    let cur = bounds_drag.read(cx);
+                    if cur.bounds != bounds || (cur.presentation - presentation).abs() > f32::EPSILON
+                    {
+                        bounds_drag.update(cx, |drag, _| {
+                            drag.bounds = bounds;
+                            drag.presentation = presentation;
+                        });
+                    }
                 },
                 move |bounds, _, window, _| {
                     paint_track(bounds, fraction, press.0, &colors, appearance, enabled, window);
@@ -371,17 +379,22 @@ impl RenderOnce for Slider {
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase == DispatchPhase::Capture && move_drag.read(cx).active {
                             if event.pressed_button != Some(MouseButton::Left) {
-                                move_drag.update(cx, |drag, _| drag.active = false);
-                                window.refresh();
+                                move_drag.update(cx, |drag, cx| {
+                                    drag.active = false;
+                                    cx.notify();
+                                });
                             } else {
-                                move_drag.update(cx, |drag, _| {
-                                    if (event.position.x - drag.origin.x).abs() > px(2.0) {
+                                let became_direct = move_drag.update(cx, |drag, _| {
+                                    if !drag.direct
+                                        && (event.position.x - drag.origin.x).abs() > px(2.0)
+                                    {
                                         drag.direct = true;
+                                        true
+                                    } else {
+                                        false
                                     }
                                 });
-                                // A drag tracks the pointer directly, never an eased target.
-                                window.refresh();
-                                emit_pointer(
+                                let emitted = emit_pointer(
                                     &move_drag,
                                     event.position,
                                     pad,
@@ -390,6 +403,11 @@ impl RenderOnce for Slider {
                                     window,
                                     cx,
                                 );
+                                // Notify the owning view when drag mode or value changes,
+                                // without forcing an entire-window refresh on every pointer move.
+                                if became_direct || emitted {
+                                    move_drag.update(cx, |_, cx| cx.notify());
+                                }
                             }
                         }
                     });
@@ -399,14 +417,14 @@ impl RenderOnce for Slider {
                             && drag.read(cx).active
                         {
                             emit_pointer(&drag, event.position, pad, scale, &callback, window, cx);
-                            let last = drag.update(cx, |drag, _| {
+                            let last = drag.update(cx, |drag, cx| {
                                 drag.active = false;
+                                cx.notify();
                                 drag.last_emitted.take()
                             });
                             if let (Some(value), Some(commit)) = (last, &commit) {
                                 commit(&value, window, cx);
                             }
-                            window.refresh();
                         }
                     });
                 },

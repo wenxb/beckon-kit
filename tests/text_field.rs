@@ -444,3 +444,137 @@ fn ancestor_text_styles_propagate_into_text_field_until_overridden_by_self_style
     assert_eq!(overridden_bounds.size.height, px(22.0));
     assert!(overridden_bounds.size.width > default_bounds.size.width);
 }
+
+#[gpui::test]
+fn identical_setters_do_not_trigger_redundant_notifies(cx: &mut gpui::TestAppContext) {
+    let (window, _, input) = fixture(cx);
+    let notifies = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let obs_count = notifies.clone();
+    cx.update(|cx| {
+        cx.observe(&input, move |_, _| obs_count.set(obs_count.get() + 1))
+            .detach();
+    });
+
+    let style = gpui::StyleRefinement::default()
+        .text_size(px(14.0))
+        .line_height(px(20.0));
+    input.update(cx, |field, cx| {
+        field.set_style(style.clone(), cx);
+        field.set_variant(TextFieldVariant::Filled, cx);
+        field.set_text_align(gpui::TextAlign::Center, cx);
+        field.set_caret_width(2.0, cx);
+        field.set_value("hello", cx);
+        field.set_read_only(true, cx);
+        field.set_invalid(Some("err".into()), cx);
+        field.set_selection_bytes(1, 3, cx);
+    });
+    support::frame(cx, window);
+    notifies.set(0);
+
+    // Re-applying identical state must not emit any redundant entity notify.
+    input.update(cx, |field, cx| {
+        field.set_style(style, cx);
+        field.set_variant(TextFieldVariant::Filled, cx);
+        field.set_text_align(gpui::TextAlign::Center, cx);
+        field.set_caret_width(2.0, cx);
+        field.set_read_only(true, cx);
+        field.set_disabled(false, cx);
+        field.set_invalid(Some("err".into()), cx);
+        field.set_selection_bytes(1, 3, cx);
+        field.set_extension(None, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(notifies.get(), 0);
+
+    // Setting same value after caret is already at end is also a no-op notify.
+    input.update(cx, |field, cx| field.set_value("hello", cx));
+    support::frame(cx, window);
+    notifies.set(0);
+    input.update(cx, |field, cx| field.set_value("hello", cx));
+    cx.run_until_parked();
+    assert_eq!(notifies.get(), 0);
+}
+
+#[gpui::test]
+fn extension_projection_cache_skips_redundant_and_idle_blink_rebuilds(
+    cx: &mut gpui::TestAppContext,
+) {
+    use beckon_kit::components::{TextFieldExtension, TextFieldRenderCtx, TextProjection};
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    struct CountingExt {
+        calls: Rc<Cell<usize>>,
+        cache_key: Option<u64>,
+    }
+
+    impl TextFieldExtension for CountingExt {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+
+        fn projection_cache_key(&self) -> Option<u64> {
+            self.cache_key
+        }
+
+        fn project(
+            &mut self,
+            ctx: &TextFieldRenderCtx<'_>,
+            _: &mut Window,
+            _: &mut gpui::App,
+        ) -> Option<TextProjection> {
+            self.calls.set(self.calls.get() + 1);
+            Some(TextProjection {
+                display_text: ctx.text.to_owned().into(),
+                runs: vec![gpui::TextRun {
+                    len: ctx.text.len(),
+                    font: ctx.base_font.clone(),
+                    color: ctx.base_color,
+                    ..Default::default()
+                }],
+                segments: Vec::new(),
+                identity: true,
+            })
+        }
+    }
+
+    let (window, _, input) = fixture(cx);
+    let calls = Rc::new(Cell::new(0usize));
+    input.update(cx, |field, cx| {
+        field.set_value("abc", cx);
+        field.set_extension(
+            Some(Box::new(CountingExt {
+                calls: calls.clone(),
+                cache_key: Some(1),
+            })),
+            cx,
+        );
+    });
+    support::frame(cx, window);
+    assert_eq!(calls.get(), 1);
+
+    // Keyed extension skips project() across repeated window refreshes.
+    support::frame(cx, window);
+    support::frame(cx, window);
+    assert_eq!(calls.get(), 1);
+
+    // Mutating extension state via update_extension invalidates the cache.
+    input.update(cx, |field, cx| {
+        field.update_extension::<CountingExt>(|ext| { ext.cache_key = Some(2); true }, cx);
+    });
+    support::frame(cx, window);
+    assert_eq!(calls.get(), 2);
+
+    // Unversioned extension (`None`) skips project() on pure idle caret blink ticks,
+    // while running normally on explicit window refreshes (preserving animations/hover).
+    input.update(cx, |field, cx| {
+        field.update_extension::<CountingExt>(|ext| { ext.cache_key = None; true }, cx);
+    });
+    support::frame(cx, window);
+    let after_switch = calls.get();
+    cx.executor().advance_clock(Duration::from_millis(540));
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx)).unwrap();
+    assert_eq!(calls.get(), after_switch);
+    support::frame(cx, window);
+    assert_eq!(calls.get(), after_switch + 1);
+}

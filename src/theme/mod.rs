@@ -11,7 +11,7 @@ pub use tokens::{Appearance, Colors, Density, FrostedMaterial, Metrics, Preferen
 use gpui::{App, Global, TextStyleRefinement, px, relative};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub appearance: Appearance,
     pub density: Density,
@@ -103,6 +103,8 @@ impl Theme {
             c.info_hover,
             c.info_pressed,
             c.selection,
+            c.text_selection_bg,
+            c.text_selection_fg,
             c.danger,
             c.on_danger,
             c.success,
@@ -162,6 +164,9 @@ impl Theme {
     /// Update all following windows and controls. Hosts own system appearance policy.
     pub fn install(self, cx: &mut App) {
         ensure_environment(cx);
+        if *cx.global::<Environment>().default == self {
+            return;
+        }
         cx.global_mut::<Environment>().default = Arc::new(self);
         cx.refresh_windows();
     }

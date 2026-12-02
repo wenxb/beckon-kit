@@ -189,7 +189,6 @@ impl RenderOnce for SegmentedControl {
         let underline = self.variant == TabVariant::Underline;
         let transparent = gpui::transparent_black();
         let focus = control_focus(self.id.clone(), self.focus, window, cx);
-        let selector = self.id.to_string();
         let mut container = div()
             .id(self.id.clone())
             .key_context("BeckonKitSegmented")
@@ -199,7 +198,7 @@ impl RenderOnce for SegmentedControl {
                 Role::RadioGroup
             })
             .aria_label(self.label)
-            .debug_selector(move || selector)
+            .debug_selector(|| self.id.to_string())
             .relative()
             .flex()
             .items_center()
@@ -335,10 +334,7 @@ impl RenderOnce for SegmentedControl {
                     })
                 })
                 .when(selected, |element| element.aria_active_descendant())
-                .debug_selector({
-                    let id = format!("{}-{}", self.id, segment.id);
-                    move || id
-                })
+                .debug_selector(|| format!("{}-{}", self.id, segment.id))
                 .flex()
                 .items_center()
                 .justify_center()

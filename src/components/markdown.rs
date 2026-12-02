@@ -67,10 +67,9 @@ impl RenderOnce for Markdown {
         let tree = cache.read(cx).tree.clone();
         let theme = Theme::current(cx);
         let mut index = 0;
-        let selector = self.id.to_string();
         let mut root = div()
             .id(self.id.clone())
-            .debug_selector(move || selector)
+            .debug_selector(|| self.id.to_string())
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -116,20 +115,10 @@ fn block(
                 _ => 16.0,
             }))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(inline(
-                node,
-                (id.clone(), SharedString::from(format!("text-{current}"))).into(),
-                theme,
-                callback,
-            ))
+            .child(inline(node, id, current, theme, callback))
             .into_any_element(),
         Node::Paragraph(_) | Node::TableCell(_) => div()
-            .child(inline(
-                node,
-                (id.clone(), SharedString::from(format!("text-{current}"))).into(),
-                theme,
-                callback,
-            ))
+            .child(inline(node, id, current, theme, callback))
             .into_any_element(),
         Node::Code(code) => div()
             .p(px(10.0))
@@ -243,6 +232,9 @@ impl Inline {
         } else {
             match node {
                 Node::Break(_) => self.append("\n", style),
+                Node::Text(text) => self.append(&text.value, style),
+                Node::InlineCode(code) => self.append(&code.value, style),
+                Node::Html(html) => self.append(&html.value, style),
                 Node::Image(image) => self.append(&image.alt, style),
                 Node::ImageReference(image) => self.append(&image.alt, style),
                 _ => self.append(&node.to_string(), style),
@@ -260,7 +252,13 @@ impl Inline {
     }
 }
 
-fn inline(node: &Node, id: ElementId, theme: &Theme, callback: Option<LinkHandler>) -> AnyElement {
+fn inline(
+    node: &Node,
+    id: &ElementId,
+    current: usize,
+    theme: &Theme,
+    callback: Option<LinkHandler>,
+) -> AnyElement {
     let mut text = Inline::default();
     text.visit(node, HighlightStyle::default(), theme);
     let styled = StyledText::new(text.text)
@@ -268,7 +266,8 @@ fn inline(node: &Node, id: ElementId, theme: &Theme, callback: Option<LinkHandle
         .with_font_family_overrides(text.monospace);
     if let Some(callback) = callback {
         let (ranges, urls): (Vec<_>, Vec<_>) = text.links.into_iter().unzip();
-        InteractiveText::new(id, styled)
+        let text_id: ElementId = (id.clone(), SharedString::from(format!("text-{current}"))).into();
+        InteractiveText::new(text_id, styled)
             .on_click(ranges, move |index, window, cx| {
                 callback(&urls[index], window, cx)
             })

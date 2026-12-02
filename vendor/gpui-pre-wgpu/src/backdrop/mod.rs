@@ -179,6 +179,7 @@ impl BackdropRenderer {
         size: Size<DevicePixels>,
         source_clip: Option<Bounds<ScaledPixels>>,
         fast_clip: (&wgpu::BindGroup, u32),
+        mask_view: Option<&wgpu::TextureView>,
     ) {
         let Some(mut geometry) = Geometry::new(blur, size, source_clip) else {
             return;
@@ -215,6 +216,7 @@ impl BackdropRenderer {
             contents: bytemuck::bytes_of(&geometry.params),
             usage: wgpu::BufferUsages::UNIFORM,
         });
+        let mask_binding = mask_view.unwrap_or(&scratch.snapshot.view);
         let bind = |source: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("backdrop_region_bindings"),
@@ -231,6 +233,10 @@ impl BackdropRenderer {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::TextureView(&scratch.snapshot.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(mask_binding),
                     },
                 ],
             })
@@ -345,4 +351,4 @@ fn render_pass<'a>(
 }
 
 // Keep the CPU and shader record layouts aligned without unsafe casts.
-const _: () = assert!(std::mem::size_of::<Params>() == 112);
+const _: () = assert!(std::mem::size_of::<Params>() == 128);

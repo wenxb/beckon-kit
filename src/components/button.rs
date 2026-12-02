@@ -256,9 +256,8 @@ impl RenderOnce for Button {
         {
             border = colors.secondary;
         }
-        let group: SharedString = format!("{}-material", self.id).into();
         let (element, keyboard_pressed) = Pressable {
-            id: self.id,
+            id: self.id.clone(),
             label: self.label.clone(),
             role: Role::Button,
             enabled,
@@ -332,6 +331,7 @@ impl RenderOnce for Button {
         }
         element.style().refine(&self.style);
         if self.frosted {
+            let group: SharedString = format!("{}-material", self.id).into();
             let mut style = gpui::Style::default();
             style.refine(element.style());
             let mut background = super::surface::material_background(

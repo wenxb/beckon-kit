@@ -514,30 +514,35 @@ impl Element for Frame {
         } else {
             self.child.paint(window, cx);
         }
-        for (boxes, edge) in hits.iter() {
-            let cursor = match edge {
-                ResizeEdge::Top | ResizeEdge::Bottom => gpui::CursorStyle::ResizeUpDown,
-                ResizeEdge::Left | ResizeEdge::Right => gpui::CursorStyle::ResizeLeftRight,
-                ResizeEdge::TopLeft | ResizeEdge::BottomRight => {
-                    gpui::CursorStyle::ResizeUpLeftDownRight
+        if !hits.is_empty() {
+            for (boxes, edge) in hits.iter() {
+                let cursor = match edge {
+                    ResizeEdge::Top | ResizeEdge::Bottom => gpui::CursorStyle::ResizeUpDown,
+                    ResizeEdge::Left | ResizeEdge::Right => gpui::CursorStyle::ResizeLeftRight,
+                    ResizeEdge::TopLeft | ResizeEdge::BottomRight => {
+                        gpui::CursorStyle::ResizeUpLeftDownRight
+                    }
+                    ResizeEdge::TopRight | ResizeEdge::BottomLeft => {
+                        gpui::CursorStyle::ResizeUpRightDownLeft
+                    }
+                };
+                for hitbox in boxes {
+                    window.set_cursor_style(cursor, hitbox);
                 }
-                ResizeEdge::TopRight | ResizeEdge::BottomLeft => {
-                    gpui::CursorStyle::ResizeUpRightDownLeft
-                }
-            };
-            for hitbox in boxes {
-                window.set_cursor_style(cursor, hitbox);
             }
-            let (boxes, edge) = (boxes.clone(), *edge);
+            let hits = std::mem::take(hits);
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase.bubble()
-                    && event.button == MouseButton::Left
-                    && boxes
-                        .iter()
-                        .any(|hitbox| hitbox.is_hovered_at(event.position, window))
-                {
-                    window.start_window_resize(edge);
-                    cx.stop_propagation();
+                if phase.bubble() && event.button == MouseButton::Left {
+                    for (boxes, edge) in &hits {
+                        if boxes
+                            .iter()
+                            .any(|hitbox| hitbox.is_hovered_at(event.position, window))
+                        {
+                            window.start_window_resize(*edge);
+                            cx.stop_propagation();
+                            break;
+                        }
+                    }
                 }
             });
         }

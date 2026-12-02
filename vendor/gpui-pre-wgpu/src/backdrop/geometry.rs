@@ -13,6 +13,7 @@ pub(super) struct Params {
     pub corners: [f32; 4],
     pub effect: [f32; 4],
     pub feather: [f32; 4],
+    pub mask_rect: [f32; 4],
 }
 
 pub(super) struct Geometry {
@@ -142,6 +143,15 @@ impl Geometry {
                 ],
                 effect: [sigma, blur.opacity.clamp(0.0, 1.0), 0.0, blur.saturation],
                 feather: [feather, 0.0, 0.0, 0.0],
+                mask_rect: match blur.mask_tile {
+                    Some(tile) => [
+                        tile.bounds.origin.x.0 as f32,
+                        tile.bounds.origin.y.0 as f32,
+                        tile.bounds.size.width.0 as f32,
+                        tile.bounds.size.height.0 as f32,
+                    ],
+                    None => [0.0, 0.0, 0.0, 0.0],
+                },
             },
             origin: [left, top],
             extent,

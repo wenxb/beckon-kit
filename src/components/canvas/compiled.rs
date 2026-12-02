@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{fmt::Write as _, sync::Arc};
 
 use gpui::{
     App, Bounds, ContentMask, Font, Hsla, Path, PathBuilder, Pixels, ShapedLine, SharedString,
@@ -114,7 +114,7 @@ impl Compiled {
                             stroke,
                         },
                     });
-                    alternative.push_str(&format!("Rectangle {id}. "));
+                    let _ = write!(alternative, "Rectangle {id}. ");
                 }
                 Node::Ellipse {
                     id,
@@ -154,7 +154,7 @@ impl Compiled {
                             stroke: stroke_path,
                         },
                     });
-                    alternative.push_str(&format!("Ellipse {id}. "));
+                    let _ = write!(alternative, "Ellipse {id}. ");
                 }
                 Node::Arrow {
                     id,
@@ -187,7 +187,7 @@ impl Compiled {
                             stroke: Some((path.build().expect("valid canvas arrow"), stroke.color)),
                         },
                     });
-                    alternative.push_str(&format!("Arrow {id}. "));
+                    let _ = write!(alternative, "Arrow {id}. ");
                 }
                 Node::Path {
                     id,
@@ -232,7 +232,7 @@ impl Compiled {
                             stroke: stroke_path,
                         },
                     });
-                    alternative.push_str(&format!("Path {id}. "));
+                    let _ = write!(alternative, "Path {id}. ");
                 }
                 Node::Text {
                     id,
@@ -288,6 +288,10 @@ impl Compiled {
             .rev()
             .find(|leaf| leaf.clip.contains(point) && leaf.hit.contains(point))
             .map(|leaf| leaf.id.as_str())
+    }
+
+    pub fn paint_origin(&self) -> gpui::Point<Pixels> {
+        self.paint_origin
     }
 
     pub fn place(&mut self, origin: gpui::Point<Pixels>) {

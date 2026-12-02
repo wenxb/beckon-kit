@@ -41,8 +41,14 @@ use wayland_client::{
         wl_shm_pool, wl_surface,
     },
 };
+use wayland_protocols::wp::pointer_constraints::zv1::client::{
+    zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
+};
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
     zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
+};
+use wayland_protocols::wp::relative_pointer::zv1::client::{
+    zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
 };
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::{
     self, ZwpPrimarySelectionOfferV1,
@@ -259,6 +265,9 @@ pub struct Globals {
     pub blur_manager: Option<org_kde_kwin_blur_manager::OrgKdeKwinBlurManager>,
     pub text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
     pub gesture_manager: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
+    pub pointer_constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
+    pub relative_pointer_manager:
+        Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
     pub dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     pub system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
     pub executor: ForegroundExecutor,
@@ -310,6 +319,8 @@ impl Globals {
             blur_manager: globals.bind(&qh, 1..=1, ()).ok(),
             text_input_manager: globals.bind(&qh, 1..=1, ()).ok(),
             gesture_manager: globals.bind(&qh, 1..=3, ()).ok(),
+            pointer_constraints: globals.bind(&qh, 1..=1, ()).ok(),
+            relative_pointer_manager: globals.bind(&qh, 1..=1, ()).ok(),
             dialog: globals.bind(&qh, dialog_v..=dialog_v, ()).ok(),
             system_bell: globals.bind(&qh, 1..=1, ()).ok(),
             executor,
@@ -361,6 +372,12 @@ pub struct Output {
     pub refresh_interval: Option<Duration>,
 }
 
+struct WaylandPointerLock {
+    window_surface_id: ObjectId,
+    locked_pointer: zwp_locked_pointer_v1::ZwpLockedPointerV1,
+    active: bool,
+}
+
 pub(crate) struct WaylandClientState {
     serial_tracker: SerialTracker,
     globals: Globals,
@@ -368,6 +385,9 @@ pub(crate) struct WaylandClientState {
     pub compositor_gpu: Option<CompositorGpuHint>,
     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
     wl_pointer: Option<wl_pointer::WlPointer>,
+    relative_pointer: Option<zwp_relative_pointer_v1::ZwpRelativePointerV1>,
+    pointer_lock: Option<WaylandPointerLock>,
+    mouse_focused_surface: Option<wl_surface::WlSurface>,
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
     pinch_scale: f32,
     wl_keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -399,7 +419,7 @@ pub(crate) struct WaylandClientState {
     repeat: KeyRepeat,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
-    axis_source: AxisSource,
+    axis_source: Option<AxisSource>,
     pub mouse_location: Option<Point<Pixels>>,
     continuous_scroll_delta: Option<Point<Pixels>>,
     discrete_scroll_delta: Option<Point<f32>>,
@@ -806,15 +826,104 @@ impl WaylandClientStatePtr {
         }
     }
 
+    pub fn set_pointer_lock(
+        &self,
+        window_surface: &wl_surface::WlSurface,
+        locked: bool,
+    ) -> bool {
+        let Some(client) = self.try_get_client() else {
+            return false;
+        };
+        let mut state = client.borrow_mut();
+        let window_surface_id = window_surface.id();
+        if !locked {
+            if state
+                .pointer_lock
+                .as_ref()
+                .is_some_and(|lock| lock.window_surface_id == window_surface_id)
+                && let Some(lock) = state.pointer_lock.take()
+            {
+                lock.locked_pointer.destroy();
+            }
+            return false;
+        }
+        if state
+            .pointer_lock
+            .as_ref()
+            .is_some_and(|lock| lock.window_surface_id == window_surface_id)
+        {
+            return true;
+        }
+        if let Some(old_lock) = state.pointer_lock.take() {
+            old_lock.locked_pointer.destroy();
+        }
+        let (Some(constraints), Some(wl_pointer), Some(_rel)) = (
+            state.globals.pointer_constraints.as_ref(),
+            state.wl_pointer.as_ref(),
+            state.relative_pointer.as_ref(),
+        ) else {
+            return false;
+        };
+        // Lock onto whichever wl_surface of this window currently has pointer focus
+        // (supports GPUI fast-composition child subsurfaces too), falling back to the root surface.
+        let target_surface = state
+            .mouse_focused_surface
+            .as_ref()
+            .filter(|_| {
+                state
+                    .mouse_focused_window
+                    .as_ref()
+                    .zip(state.windows.get(&window_surface_id))
+                    .is_some_and(|(focused, win)| focused.ptr_eq(win))
+            })
+            .cloned()
+            .unwrap_or_else(|| window_surface.clone());
+        let locked_pointer = constraints.lock_pointer(
+            &target_surface,
+            wl_pointer,
+            None,
+            zwp_pointer_constraints_v1::Lifetime::Persistent,
+            &state.globals.qh,
+            window_surface_id.clone(),
+        );
+        state.pointer_lock = Some(WaylandPointerLock {
+            window_surface_id,
+            locked_pointer,
+            active: false,
+        });
+        true
+    }
+
+    pub fn is_pointer_locked(&self, window_surface_id: &ObjectId) -> bool {
+        let Some(client) = self.try_get_client() else {
+            return false;
+        };
+        client
+            .borrow()
+            .pointer_lock
+            .as_ref()
+            .is_some_and(|lock| lock.window_surface_id == *window_surface_id)
+    }
+
     pub fn drop_window(&self, surface_id: &ObjectId) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
+        if state
+            .pointer_lock
+            .as_ref()
+            .is_some_and(|lock| lock.window_surface_id == *surface_id)
+            && let Some(lock) = state.pointer_lock.take()
+        {
+            lock.locked_pointer.destroy();
+        }
         let closed_window = state.windows.remove(surface_id).unwrap();
         crate::fast::composition::wayland::forget_input_surfaces(&mut state, &closed_window);
         if let Some(window) = state.mouse_focused_window.take()
             && !window.ptr_eq(&closed_window)
         {
             state.mouse_focused_window = Some(window);
+        } else {
+            state.mouse_focused_surface = None;
         }
         if let Some(window) = state.keyboard_focused_window.take()
             && !window.ptr_eq(&closed_window)
@@ -885,6 +994,36 @@ impl WaylandClientState {
         let serial = self.serial_tracker.get(SerialKind::MouseEnter);
         self.apply_cursor_style(style, serial.as_raw());
     }
+}
+
+/// Resolves a Wayland pointer frame's accumulated axis events into a single GPUI [`ScrollDelta`].
+///
+/// Discrete wheel events (`axis_discrete` / `axis_value120`) always take precedence over the
+/// accompanying `axis` event regardless of arrival order within the frame. When a compositor sends
+/// `axis_source = Wheel | WheelTilt` with only `axis` (no discrete step), convert surface units
+/// (`15.0` per wheel detent at `3.0x` continuous scale) into lines; continuous touchpad/trackpoint
+/// frames emit [`ScrollDelta::Pixels`] untouched.
+fn resolve_wayland_scroll_delta(
+    axis_source: Option<AxisSource>,
+    continuous: Option<Point<Pixels>>,
+    discrete: Option<Point<f32>>,
+) -> Option<ScrollDelta> {
+    if let Some(discrete) = discrete {
+        return Some(ScrollDelta::Lines(discrete));
+    }
+    let continuous = continuous?;
+    if matches!(
+        axis_source,
+        Some(AxisSource::Wheel | AxisSource::WheelTilt)
+    ) {
+        const CONTINUOUS_PX_PER_DETENT: f32 = 15.0 * 3.0;
+        let to_lines = |delta: Pixels| f32::from(delta) / CONTINUOUS_PX_PER_DETENT * SCROLL_LINES;
+        return Some(ScrollDelta::Lines(point(
+            to_lines(continuous.x),
+            to_lines(continuous.y),
+        )));
+    }
+    Some(ScrollDelta::Pixels(continuous))
 }
 
 /// A connection to the Wayland compositor.
@@ -1079,6 +1218,9 @@ impl WaylandConnection {
             compositor_gpu,
             wl_seat: seat,
             wl_pointer: None,
+            relative_pointer: None,
+            pointer_lock: None,
+            mouse_focused_surface: None,
             wl_keyboard: None,
             pinch_gesture: None,
             pinch_scale: 1.0,
@@ -1129,7 +1271,7 @@ impl WaylandConnection {
             },
             capslock: Capslock { on: false },
             scroll_event_received: false,
-            axis_source: AxisSource::Wheel,
+            axis_source: None,
             mouse_location: None,
             continuous_scroll_delta: None,
             discrete_scroll_delta: None,
@@ -1639,6 +1781,12 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                         log::error!("ignoring wl_seat below the required version");
                         return;
                     };
+                    if let Some(lock) = state.pointer_lock.take() {
+                        lock.locked_pointer.destroy();
+                    }
+                    if let Some(rel) = state.relative_pointer.take() {
+                        rel.destroy();
+                    }
                     if let Some(wl_pointer) = state.wl_pointer.take() {
                         wl_pointer.release();
                     }
@@ -1704,6 +1852,8 @@ delegate_noop!(WaylandClientStatePtr: ignore zwp_text_input_manager_v3::ZwpTextI
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur::OrgKdeKwinBlur);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 
 impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
     fn event(
@@ -2064,11 +2214,34 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
                     },
                 );
 
+                if let Some(lock) = state.pointer_lock.take() {
+                    lock.locked_pointer.destroy();
+                }
+                if let Some(rel) = state.relative_pointer.take() {
+                    rel.destroy();
+                }
+                state.relative_pointer = state.globals.relative_pointer_manager.as_ref().map(
+                    |mgr: &zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1| {
+                        mgr.get_relative_pointer(&pointer, qh, ())
+                    },
+                );
+
                 if let Some(wl_pointer) = &state.wl_pointer {
                     wl_pointer.release();
                 }
 
                 state.wl_pointer = Some(pointer);
+            } else {
+                if let Some(lock) = state.pointer_lock.take() {
+                    lock.locked_pointer.destroy();
+                }
+                if let Some(rel) = state.relative_pointer.take() {
+                    rel.destroy();
+                }
+                if let Some(wl_pointer) = state.wl_pointer.take() {
+                    wl_pointer.release();
+                }
+                state.mouse_focused_surface = None;
             }
         }
     }
@@ -2448,6 +2621,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     crate::fast::composition::wayland::get_pointer_window(&mut state, &surface.id())
                 {
                     state.mouse_focused_window = Some(window.clone());
+                    state.mouse_focused_surface = Some(surface);
 
                     if state.enter_token.is_some() {
                         state.enter_token = None;
@@ -2476,6 +2650,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         modifiers: state.modifiers,
                     });
                     state.mouse_focused_window = None;
+                    state.mouse_focused_surface = None;
                     state.mouse_location = None;
                     state.button_pressed = None;
                     state.cursor_hidden_window = None;
@@ -2491,6 +2666,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 ..
             } => {
                 if state.mouse_focused_window.is_none() {
+                    return;
+                }
+                if state.pointer_lock.is_some() && state.relative_pointer.is_some() {
                     return;
                 }
                 state.mouse_location = Some(crate::fast::composition::wayland::pointer_position(
@@ -2613,20 +2791,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
 
-            // Axis Events
+            // Axis Events: per the wl_pointer protocol, `axis`, `axis_source`, `axis_discrete`,
+            // and `axis_value120` may arrive in any order within a frame and are resolved together
+            // on `wl_pointer::Event::Frame`.
             wl_pointer::Event::AxisSource {
                 axis_source: WEnum::Value(axis_source),
             } => {
-                state.axis_source = axis_source;
+                state.axis_source = Some(axis_source);
             }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(axis),
                 value,
                 ..
             } => {
-                if state.axis_source == AxisSource::Wheel {
-                    return;
-                }
                 let axis = if state.modifiers.shift {
                     wl_pointer::Axis::HorizontalScroll
                 } else {
@@ -2708,27 +2885,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
             wl_pointer::Event::Frame => {
+                let axis_source = state.axis_source.take();
                 if state.scroll_event_received {
                     state.scroll_event_received = false;
                     let continuous = state.continuous_scroll_delta.take();
                     let discrete = state.discrete_scroll_delta.take();
-                    if let Some(continuous) = continuous {
-                        if let Some(window) = state.mouse_focused_window.clone() {
-                            let input = PlatformInput::ScrollWheel(ScrollWheelEvent {
-                                position: state.mouse_location.unwrap(),
-                                delta: ScrollDelta::Pixels(continuous),
-                                modifiers: state.modifiers,
-                                touch_phase: TouchPhase::Moved,
-                            });
-                            drop(state);
-                            window.handle_input(input);
-                        }
-                    } else if let Some(discrete) = discrete
+                    if let Some(delta) =
+                        resolve_wayland_scroll_delta(axis_source, continuous, discrete)
                         && let Some(window) = state.mouse_focused_window.clone()
+                        && let Some(position) = state.mouse_location
                     {
                         let input = PlatformInput::ScrollWheel(ScrollWheelEvent {
-                            position: state.mouse_location.unwrap(),
-                            delta: ScrollDelta::Lines(discrete),
+                            position,
+                            delta,
                             modifiers: state.modifiers,
                             touch_phase: TouchPhase::Moved,
                         });
@@ -2824,6 +2993,69 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()>
             }
             _ => {}
         }
+    }
+}
+
+impl Dispatch<zwp_locked_pointer_v1::ZwpLockedPointerV1, ObjectId> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &zwp_locked_pointer_v1::ZwpLockedPointerV1,
+        event: <zwp_locked_pointer_v1::ZwpLockedPointerV1 as Proxy>::Event,
+        window_surface_id: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        if let Some(lock) = state.pointer_lock.as_mut()
+            && lock.window_surface_id == *window_surface_id
+        {
+            match event {
+                zwp_locked_pointer_v1::Event::Locked => {
+                    lock.active = true;
+                }
+                zwp_locked_pointer_v1::Event::Unlocked => {
+                    lock.active = false;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
+        event: <zwp_relative_pointer_v1::ZwpRelativePointerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let zwp_relative_pointer_v1::Event::RelativeMotion { dx, dy, .. } = event else {
+            return;
+        };
+        let client = this.get_client();
+        let state = client.borrow();
+        let Some(lock) = state.pointer_lock.as_ref() else {
+            return;
+        };
+        let Some(window) = state
+            .windows
+            .get(&lock.window_surface_id)
+            .cloned()
+            .or_else(|| state.mouse_focused_window.clone())
+        else {
+            return;
+        };
+        let modifiers = state.modifiers;
+        drop(state);
+        window.handle_input(PlatformInput::MouseRelativeMove(
+            gpui::MouseRelativeMoveEvent {
+                delta: point(px(dx as f32), px(dy as f32)),
+                modifiers,
+            },
+        ));
     }
 }
 
@@ -3502,5 +3734,53 @@ mod tests {
             text_input.cursor_rectangles.borrow().as_slice(),
             &[(10, 20, 1, 18)]
         );
+    }
+
+    #[test]
+    fn wayland_scroll_frame_prefers_discrete_regardless_of_event_order() {
+        // Compositor sends `Axis` before `AxisSource::Wheel` and `AxisValue120` in the same frame:
+        // both continuous and discrete are populated, and `Frame` must emit `Lines`, not `Pixels`.
+        let delta = resolve_wayland_scroll_delta(
+            Some(AxisSource::Wheel),
+            Some(point(px(0.0), px(-45.0))),
+            Some(point(0.0, -SCROLL_LINES)),
+        );
+        assert!(matches!(
+            delta,
+            Some(ScrollDelta::Lines(p)) if p == point(0.0, -SCROLL_LINES)
+        ));
+
+        // WheelTilt with discrete steps also resolves to `Lines`.
+        let tilt = resolve_wayland_scroll_delta(
+            Some(AxisSource::WheelTilt),
+            Some(point(px(45.0), px(0.0))),
+            Some(point(SCROLL_LINES, 0.0)),
+        );
+        assert!(matches!(
+            tilt,
+            Some(ScrollDelta::Lines(p)) if p == point(SCROLL_LINES, 0.0)
+        ));
+
+        // Legacy/virtual compositor emitting `Wheel` + `Axis` without `AxisDiscrete`/`AxisValue120`.
+        let wheel_only = resolve_wayland_scroll_delta(
+            Some(AxisSource::Wheel),
+            Some(point(px(0.0), px(-45.0))),
+            None,
+        );
+        assert!(matches!(
+            wheel_only,
+            Some(ScrollDelta::Lines(p)) if (p.y - (-SCROLL_LINES)).abs() < 1e-4 && p.x.abs() < 1e-4
+        ));
+
+        // Touchpad `Finger` / `Continuous` frames emit `Pixels` untouched.
+        let finger = resolve_wayland_scroll_delta(
+            Some(AxisSource::Finger),
+            Some(point(px(0.0), px(-18.5))),
+            None,
+        );
+        assert!(matches!(
+            finger,
+            Some(ScrollDelta::Pixels(p)) if p == point(px(0.0), px(-18.5))
+        ));
     }
 }

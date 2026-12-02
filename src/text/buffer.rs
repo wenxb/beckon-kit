@@ -16,6 +16,7 @@ struct Snapshot {
 #[derive(Debug, Default)]
 pub(crate) struct TextBuffer {
     text: String,
+    rev: u64,
     anchor: usize,
     head: usize,
     marked: Option<Range<usize>>,
@@ -23,11 +24,24 @@ pub(crate) struct TextBuffer {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     multiline: bool,
+    preserve_tabs: bool,
 }
 
 impl TextBuffer {
+    pub(crate) fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    fn bump_rev(&mut self) {
+        self.rev = self.rev.wrapping_add(1);
+    }
+
     pub(crate) fn multiline(&self) -> bool {
         self.multiline
+    }
+
+    pub(crate) fn set_preserve_tabs(&mut self, preserve: bool) {
+        self.preserve_tabs = preserve;
     }
 
     pub(crate) fn set_multiline(&mut self, multiline: bool) {
@@ -57,6 +71,7 @@ impl TextBuffer {
                     '\n'
                 }
                 '\n' => '\n',
+                '\t' if self.preserve_tabs => '\t',
                 character if character.is_control() => ' ',
                 character => character,
             });
@@ -101,10 +116,35 @@ impl TextBuffer {
         from_utf16(&self.text, range)
     }
 
+    fn is_normalized(&self, text: &str) -> bool {
+        if !self.multiline {
+            return !text.chars().any(char::is_control);
+        }
+        !text.chars().any(|ch| {
+            ch == '\r' || (ch.is_control() && ch != '\n' && !(self.preserve_tabs && ch == '\t'))
+        })
+    }
+
     pub(crate) fn set_text(&mut self, text: &str) -> bool {
-        let text = self.normalize(text);
-        let changed = self.text != text;
-        self.text = text;
+        let changed = if self.is_normalized(text) {
+            if self.text == text {
+                false
+            } else {
+                self.text.clear();
+                self.text.push_str(text);
+                true
+            }
+        } else {
+            let normalized = self.normalize(text);
+            let changed = self.text != normalized;
+            if changed {
+                self.text = normalized;
+            }
+            changed
+        };
+        if changed {
+            self.bump_rev();
+        }
         self.anchor = self.text.len();
         self.head = self.anchor;
         self.marked = None;
@@ -227,11 +267,44 @@ impl TextBuffer {
             .take()
             .unwrap_or_else(|| self.snapshot());
         let changed = self.text[range.clone()] != text;
-        self.text.replace_range(range.clone(), &text);
+        if changed {
+            self.text.replace_range(range.clone(), &text);
+            self.bump_rev();
+        }
         self.anchor = range.start + text.len();
         self.head = self.anchor;
         self.marked = None;
         if before.text != self.text {
+            self.record(before);
+        }
+        changed
+    }
+
+    pub(crate) fn replace_bytes(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        record_undo: bool,
+    ) -> bool {
+        let start = byte_floor(&self.text, range.start);
+        let end = byte_floor(&self.text, range.end).max(start);
+        let text = self.normalize(text);
+        if start == end && text.is_empty() {
+            return false;
+        }
+        let before = self
+            .composition_start
+            .take()
+            .unwrap_or_else(|| self.snapshot());
+        let changed = self.text[start..end] != text;
+        if changed {
+            self.text.replace_range(start..end, &text);
+            self.bump_rev();
+        }
+        self.anchor = start + text.len();
+        self.head = self.anchor;
+        self.marked = None;
+        if record_undo && before.text != self.text {
             self.record(before);
         }
         changed
@@ -248,7 +321,10 @@ impl TextBuffer {
         }
         let range = self.replacement_range(range_utf16);
         let text = self.normalize(text);
-        self.text.replace_range(range.clone(), &text);
+        if self.text[range.clone()] != text {
+            self.text.replace_range(range.clone(), &text);
+            self.bump_rev();
+        }
         let marked = range.start..range.start + text.len();
         let selection = selection_utf16
             .map(|selection| from_utf16(&text, selection))
@@ -309,6 +385,9 @@ impl TextBuffer {
     }
 
     fn restore(&mut self, snapshot: Snapshot) {
+        if self.text != snapshot.text {
+            self.bump_rev();
+        }
         self.text = snapshot.text;
         self.anchor = snapshot.anchor;
         self.head = snapshot.head;

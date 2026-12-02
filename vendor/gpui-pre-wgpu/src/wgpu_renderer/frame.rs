@@ -108,6 +108,13 @@ impl WgpuRendererCore {
                             .copied()
                             .reduce(|acc, bounds| acc.intersect(&bounds));
                         for blur in &scene.backdrop_blurs[range] {
+                            let mask_info = match blur.mask_tile {
+                                Some(tile) => match self.atlas.get_texture_info(tile.texture_id) {
+                                    Some(info) => Some(info),
+                                    None => continue,
+                                },
+                                None => None,
+                            };
                             backdrop.encode(
                                 &resources.device,
                                 &mut encoder,
@@ -115,6 +122,7 @@ impl WgpuRendererCore {
                                 size,
                                 source_clip,
                                 (&resources.bind_group_layouts.fast_rounded_clip.unmasked, 0),
+                                mask_info.as_ref().map(|info| &info.view),
                             );
                         }
                         pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

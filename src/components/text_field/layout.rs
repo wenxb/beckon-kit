@@ -3,10 +3,30 @@ use std::{cell::RefCell, rc::Rc};
 use gpui::{
     App, AvailableSpace, Bounds, Canvas, Element, ElementId, GlobalElementId, InspectorElementId,
     IntoElement, LayoutId, Pixels, Refineable, SharedString, Style, StyleRefinement, Styled,
-    TextRun, Window, canvas, px, size,
+    TextAlign, TextRun, Window, canvas, px, size,
 };
 
 use super::{display::DisplayText, geometry::FieldGeometry};
+
+#[derive(PartialEq)]
+struct ShapeKey {
+    display: DisplayText,
+    runs: Vec<TextRun>,
+    placeholder: SharedString,
+    placeholder_run: Option<TextRun>,
+    font_size: Pixels,
+    line_height: Pixels,
+    text_align: TextAlign,
+    multiline: bool,
+    wrap_width: Option<Pixels>,
+    scale_factor_bits: u32,
+}
+
+pub(super) struct CachedShape {
+    key: ShapeKey,
+    geometry: FieldGeometry,
+    placeholder: Option<FieldGeometry>,
+}
 
 pub(super) struct FieldLayout {
     display: DisplayText,
@@ -15,7 +35,9 @@ pub(super) struct FieldLayout {
     placeholder_run: TextRun,
     font_size: Pixels,
     line_height: Pixels,
+    text_align: TextAlign,
     multiline: bool,
+    cache: Rc<RefCell<Option<CachedShape>>>,
     shaped: Option<ShapedField>,
 }
 
@@ -26,6 +48,7 @@ struct ShapedField {
 }
 
 impl FieldLayout {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         display: DisplayText,
         placeholder: SharedString,
@@ -33,7 +56,9 @@ impl FieldLayout {
         placeholder_run: TextRun,
         font_size: Pixels,
         line_height: Pixels,
+        text_align: TextAlign,
         multiline: bool,
+        cache: Rc<RefCell<Option<CachedShape>>>,
     ) -> Self {
         Self {
             display,
@@ -42,7 +67,9 @@ impl FieldLayout {
             placeholder_run,
             font_size,
             line_height,
+            text_align,
             multiline,
+            cache,
             shaped: None,
         }
     }
@@ -58,25 +85,77 @@ impl FieldLayout {
             .as_ref()
             .is_none_or(|shaped| shaped.wrap_width != wrap_width)
         {
-            let geometry = |display: DisplayText, runs: &[TextRun]| {
-                let lines = window
-                    .text_system()
-                    .shape_text(display.text.clone(), self.font_size, runs, wrap_width, None)
-                    .expect("shape field text");
-                FieldGeometry::new(Bounds::default(), lines, display, self.line_height)
-            };
-            self.shaped = Some(ShapedField {
-                wrap_width,
-                geometry: geometry(self.display.clone(), &self.runs),
-                placeholder: (self.display.text.is_empty() && !self.placeholder.is_empty()).then(
-                    || {
-                        geometry(
-                            DisplayText::new(&self.placeholder, false),
-                            std::slice::from_ref(&self.placeholder_run),
-                        )
-                    },
-                ),
+            let scale_factor_bits = window.scale_factor().to_bits();
+            let has_placeholder = self.display.text.is_empty() && !self.placeholder.is_empty();
+            let cached_hit = self.cache.borrow().as_ref().and_then(|cached| {
+                (cached.key.wrap_width == wrap_width
+                    && cached.key.scale_factor_bits == scale_factor_bits
+                    && cached.key.font_size == self.font_size
+                    && cached.key.line_height == self.line_height
+                    && cached.key.text_align == self.text_align
+                    && cached.key.multiline == self.multiline
+                    && cached.key.display == self.display
+                    && cached.key.runs == self.runs
+                    && (has_placeholder == cached.placeholder.is_some())
+                    && (!has_placeholder
+                        || (cached.key.placeholder == self.placeholder
+                            && cached.key.placeholder_run.as_ref()
+                                == Some(&self.placeholder_run))))
+                .then(|| ShapedField {
+                    wrap_width,
+                    geometry: cached.geometry.clone(),
+                    placeholder: cached.placeholder.clone(),
+                })
             });
+            if let Some(hit) = cached_hit {
+                self.shaped = Some(hit);
+            } else {
+                let geometry = |display: DisplayText, runs: &[TextRun]| {
+                    let lines = window
+                        .text_system()
+                        .shape_text(display.text.clone(), self.font_size, runs, wrap_width, None)
+                        .expect("shape field text");
+                    FieldGeometry::new(
+                        Bounds::default(),
+                        lines,
+                        display,
+                        self.line_height,
+                        self.text_align,
+                    )
+                };
+                let shaped_geom = geometry(self.display.clone(), &self.runs);
+                let shaped_placeholder = has_placeholder.then(|| {
+                    geometry(
+                        DisplayText::new(&self.placeholder, false),
+                        std::slice::from_ref(&self.placeholder_run),
+                    )
+                });
+                *self.cache.borrow_mut() = Some(CachedShape {
+                    key: ShapeKey {
+                        display: self.display.clone(),
+                        runs: self.runs.clone(),
+                        placeholder: if has_placeholder {
+                            self.placeholder.clone()
+                        } else {
+                            SharedString::default()
+                        },
+                        placeholder_run: has_placeholder.then(|| self.placeholder_run.clone()),
+                        font_size: self.font_size,
+                        line_height: self.line_height,
+                        text_align: self.text_align,
+                        multiline: self.multiline,
+                        wrap_width,
+                        scale_factor_bits,
+                    },
+                    geometry: shaped_geom.clone(),
+                    placeholder: shaped_placeholder.clone(),
+                });
+                self.shaped = Some(ShapedField {
+                    wrap_width,
+                    geometry: shaped_geom,
+                    placeholder: shaped_placeholder,
+                });
+            }
         }
         self.shaped.as_ref().unwrap()
     }
@@ -111,6 +190,10 @@ impl<T: 'static> FieldCanvas<T> {
                     let mut shaped = layout.shaped.take().unwrap();
                     shaped.geometry.bounds = bounds;
                     shaped.geometry.origin = bounds.origin;
+                    if let Some(p) = &mut shaped.placeholder {
+                        p.bounds = bounds;
+                        p.origin = bounds.origin;
+                    }
                     prepaint(bounds, shaped.geometry, shaped.placeholder, window, cx)
                 },
                 paint,
@@ -161,9 +244,15 @@ impl<T: 'static> Element for FieldCanvas<T> {
                     _ => None,
                 });
                 let mut layout = layout.borrow_mut();
+                let multiline = layout.multiline;
                 let shaped = layout.shape(width, window);
                 let geometry = shaped.placeholder.as_ref().unwrap_or(&shaped.geometry);
-                size(geometry.width() + px(2.0), geometry.height())
+                let measured_w = if multiline {
+                    width.unwrap_or_else(|| geometry.width() + px(2.0))
+                } else {
+                    geometry.width() + px(2.0)
+                };
+                size(measured_w, geometry.height())
             });
         (id, style)
     }

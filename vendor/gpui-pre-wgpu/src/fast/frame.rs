@@ -1063,6 +1063,13 @@ pub(crate) fn draw_scene(
                         .copied()
                         .reduce(|acc, bounds| acc.intersect(&bounds));
                     for blur in &scene.backdrop_blurs[range] {
+                        let mask_info = match blur.mask_tile {
+                            Some(tile) => match target.atlas.get_texture_info(tile.texture_id) {
+                                Some(info) => Some(info),
+                                None => continue,
+                            },
+                            None => None,
+                        };
                         backdrop.encode(
                             target.device,
                             encoder,
@@ -1070,6 +1077,7 @@ pub(crate) fn draw_scene(
                             size,
                             source_clip,
                             (clip_binding, clip_offset),
+                            mask_info.as_ref().map(|info| &info.view),
                         );
                     }
                     pass = begin_main_pass(encoder, draw.view, "main_pass_after_backdrop", None);

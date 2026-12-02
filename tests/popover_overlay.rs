@@ -334,6 +334,78 @@ fn popover_supports_explicit_anchor_frosted_surface_and_focus_restore_clear(
     assert!(none_snapshot.is_none());
 }
 
+#[gpui::test]
+fn popover_content_with_is_lazy_while_closed_and_evaluates_when_mounted(
+    cx: &mut TestAppContext,
+) {
+    use std::{cell::Cell, rc::Rc};
+
+    struct LazyHost {
+        open: bool,
+        keep_mounted: bool,
+        builds: Rc<Cell<usize>>,
+    }
+
+    impl Render for LazyHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let builds = self.builds.clone();
+            Root::new("lazy-root").child(
+                Popover::new("lazy-popover", self.open)
+                    .keep_mounted(self.keep_mounted)
+                    .anchor_bounds(Bounds::new(point(px(40.0), px(40.0)), size(px(80.0), px(28.0))))
+                    .content_with(move |_, _| {
+                        builds.set(builds.get() + 1);
+                        div().id("lazy-body").child("Built lazily")
+                    }),
+            )
+        }
+    }
+
+    let builds = Rc::new(Cell::new(0usize));
+    let window = support::open(cx, |_, _| LazyHost {
+        open: false,
+        keep_mounted: false,
+        builds: builds.clone(),
+    });
+    let host = window.root(cx).unwrap();
+    let window: gpui::AnyWindowHandle = window.into();
+
+    // Closed without keep_mounted: closure must never execute across repeated renders.
+    support::frame(cx, window);
+    support::frame(cx, window);
+    assert_eq!(builds.get(), 0);
+
+    // Opening evaluates the lazy builder.
+    host.update(cx, |h, cx| {
+        h.open = true;
+        cx.notify();
+    });
+    support::frame(cx, window);
+    let after_open = builds.get();
+    assert!(after_open > 0);
+
+    // Closing with keep_mounted(true) still mounts content (e.g. exit animations).
+    host.update(cx, |h, cx| {
+        h.open = false;
+        h.keep_mounted = true;
+        cx.notify();
+    });
+    support::frame(cx, window);
+    let after_keep = builds.get();
+    assert!(after_keep > after_open);
+
+    // Settled closed (`keep_mounted == false`) skips building again.
+    host.update(cx, |h, cx| {
+        h.keep_mounted = false;
+        cx.notify();
+    });
+    support::frame(cx, window);
+    let settled = builds.get();
+    support::frame(cx, window);
+    support::frame(cx, window);
+    assert_eq!(builds.get(), settled);
+}
+
 #[cfg(all(target_os = "linux", feature = "test-support"))]
 mod gpu_snapshot {
     use std::sync::Arc;

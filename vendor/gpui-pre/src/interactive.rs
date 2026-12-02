@@ -517,6 +517,24 @@ impl MouseMoveEvent {
     }
 }
 
+/// A relative pointer delta event emitted while pointer lock is active on the window.
+#[derive(Clone, Debug, Default)]
+pub struct MouseRelativeMoveEvent {
+    /// Logical-pixel pointer displacement since the previous event.
+    pub delta: Point<Pixels>,
+
+    /// The modifiers held down when the pointer moved.
+    pub modifiers: Modifiers,
+}
+
+impl Sealed for MouseRelativeMoveEvent {}
+impl InputEvent for MouseRelativeMoveEvent {
+    fn to_platform_input(self) -> PlatformInput {
+        PlatformInput::MouseRelativeMove(self)
+    }
+}
+impl MouseEvent for MouseRelativeMoveEvent {}
+
 /// A mouse wheel event from the platform.
 #[derive(Clone, Debug, Default)]
 pub struct ScrollWheelEvent {
@@ -783,6 +801,8 @@ pub enum PlatformInput {
     MousePressure(MousePressureEvent),
     /// The mouse was moved.
     MouseMove(MouseMoveEvent),
+    /// Relative pointer displacement while pointer lock is active.
+    MouseRelativeMove(MouseRelativeMoveEvent),
     /// The mouse exited the window.
     MouseExited(MouseExitEvent),
     /// The scroll wheel was used.
@@ -808,6 +828,7 @@ impl PlatformInput {
             PlatformInput::MouseDown(event) => Some(event),
             PlatformInput::MouseUp(event) => Some(event),
             PlatformInput::MouseMove(event) => Some(event),
+            PlatformInput::MouseRelativeMove(event) => Some(event),
             PlatformInput::MousePressure(event) => Some(event),
             PlatformInput::MouseExited(event) => Some(event),
             PlatformInput::ScrollWheel(event) => Some(event),
@@ -827,6 +848,7 @@ impl PlatformInput {
             PlatformInput::MouseDown(_) => None,
             PlatformInput::MouseUp(_) => None,
             PlatformInput::MouseMove(_) => None,
+            PlatformInput::MouseRelativeMove(_) => None,
             PlatformInput::MousePressure(_) => None,
             PlatformInput::MouseExited(_) => None,
             PlatformInput::ScrollWheel(_) => None,
@@ -849,6 +871,7 @@ impl PlatformInput {
             PlatformInput::MouseUp(_) => "mouse_up",
             PlatformInput::MousePressure(_) => "mouse_pressure",
             PlatformInput::MouseMove(_) => "mouse_move",
+            PlatformInput::MouseRelativeMove(_) => "mouse_relative_move",
             PlatformInput::MouseExited(_) => "mouse_exited",
             PlatformInput::ScrollWheel(_) => "scroll_wheel",
             PlatformInput::Pinch(_) => "pinch",

@@ -76,12 +76,8 @@ lucide_catalog! {
 type StaticSvgEntry = (Arc<[u8]>, SharedString);
 type StaticSvgMap = HashMap<(usize, usize), StaticSvgEntry>;
 
-fn cached_static_svg(bytes: &'static [u8]) -> StaticSvgEntry {
-    static CACHE: LazyLock<RwLock<StaticSvgMap>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+fn build_static_svg_entry(bytes: &'static [u8]) -> StaticSvgEntry {
     let key = (bytes.as_ptr() as usize, bytes.len());
-    if let Some(found) = CACHE.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return found.clone();
-    }
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     let cache_key = SharedString::from(format!(
@@ -90,7 +86,26 @@ fn cached_static_svg(bytes: &'static [u8]) -> StaticSvgEntry {
         key.1,
         hasher.finish()
     ));
-    let entry = (Arc::<[u8]>::from(bytes), cache_key);
+    (Arc::<[u8]>::from(bytes), cache_key)
+}
+
+fn cached_named_svg(name: IconName) -> StaticSvgEntry {
+    static NAMED: LazyLock<Vec<StaticSvgEntry>> = LazyLock::new(|| {
+        IconName::ALL
+            .iter()
+            .map(|&name| build_static_svg_entry(name.svg()))
+            .collect()
+    });
+    NAMED[name as usize].clone()
+}
+
+fn cached_static_svg(bytes: &'static [u8]) -> StaticSvgEntry {
+    static CACHE: LazyLock<RwLock<StaticSvgMap>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+    let key = (bytes.as_ptr() as usize, bytes.len());
+    if let Some(found) = CACHE.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return found.clone();
+    }
+    let entry = build_static_svg_entry(bytes);
     CACHE
         .write()
         .unwrap_or_else(|e| e.into_inner())
@@ -152,7 +167,7 @@ impl RenderOnce for Icon {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let mut element = match self.source {
             Source::Named(name) => {
-                let (data, cache_key) = cached_static_svg(name.svg());
+                let (data, cache_key) = cached_named_svg(name);
                 svg().shared_data(data, cache_key)
             }
             Source::Static(bytes) => {

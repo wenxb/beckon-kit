@@ -30,11 +30,11 @@ impl Styled for DragRegion {
 impl RenderOnce for DragRegion {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         use gpui::Refineable;
-        let selector = self.id.to_string();
+        let id = self.id;
         let mut element = div()
-            .id(self.id)
+            .id(id.clone())
             .aria_label(self.label)
-            .debug_selector(move || selector)
+            .debug_selector(|| id.to_string())
             .flex_1()
             .h_full();
         element.style().refine(&self.style);

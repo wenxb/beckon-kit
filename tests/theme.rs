@@ -108,3 +108,41 @@ fn typography_scaling_grows_the_control_instead_of_clipping_text(cx: &mut gpui::
     let large_height = support::bounds(cx, large.into(), "sized").size.height;
     assert!(large_height > normal_height);
 }
+
+#[gpui::test]
+fn install_short_circuits_equal_theme_without_refreshing_windows(cx: &mut gpui::TestAppContext) {
+    struct RenderCounter(Rc<std::cell::Cell<usize>>);
+    impl Render for RenderCounter {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().size(px(10.0))
+        }
+    }
+
+    let renders = Rc::new(std::cell::Cell::new(0usize));
+    let window = support::open(cx, |_, _| RenderCounter(renders.clone()));
+    support::frame(cx, window.into());
+
+    let dark = Theme::new(Appearance::Dark);
+    cx.update(|cx| dark.clone().install(cx));
+    let installed_arc = cx.update(|cx| Theme::global(cx));
+    let renders_before = renders.get();
+
+    // Installing an identical theme preserves Arc identity and skips window refresh.
+    cx.update(|cx| dark.clone().install(cx));
+    cx.run_until_parked();
+    assert!(std::sync::Arc::ptr_eq(
+        &installed_arc,
+        &cx.update(|cx| Theme::global(cx))
+    ));
+    assert_eq!(renders.get(), renders_before);
+
+    // Installing a distinct theme replaces global and triggers window refresh.
+    cx.update(|cx| Theme::new(Appearance::Light).install(cx));
+    cx.run_until_parked();
+    assert!(!std::sync::Arc::ptr_eq(
+        &installed_arc,
+        &cx.update(|cx| Theme::global(cx))
+    ));
+    assert!(renders.get() > renders_before);
+}

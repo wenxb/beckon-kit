@@ -325,6 +325,7 @@ impl WindowsWindowInner {
     }
 
     fn handle_destroy_msg(&self, handle: HWND) -> Option<isize> {
+        self.state.set_pointer_lock_inner(false, false);
         let callback = { self.state.callbacks.close.take() };
         // Re-enable parent window if this was a modal dialog
         if let Some(parent_hwnd) = self.parent_hwnd {
@@ -357,6 +358,29 @@ impl WindowsWindowInner {
             return Some(1);
         };
         let scale_factor = self.state.scale_factor.get();
+
+        if let Some(lock) = self.state.pointer_lock.get() {
+            let mut cur = POINT::default();
+            let got = unsafe { GetCursorPos(&mut cur).is_ok() };
+            if got {
+                let dx = cur.x - lock.anchor_screen.x;
+                let dy = cur.y - lock.anchor_screen.y;
+                if dx != 0 || dy != 0 {
+                    unsafe {
+                        let _ = SetCursorPos(lock.anchor_screen.x, lock.anchor_screen.y);
+                    }
+                    let input = PlatformInput::MouseRelativeMove(MouseRelativeMoveEvent {
+                        delta: logical_point(dx as f32, dy as f32, scale_factor),
+                        modifiers: current_modifiers(),
+                    });
+                    let handled = !func(input).propagate;
+                    self.state.callbacks.input.set(Some(func));
+                    return if handled { Some(0) } else { Some(1) };
+                }
+            }
+            self.state.callbacks.input.set(Some(func));
+            return Some(0);
+        }
 
         let pressed_button = match MODIFIERKEYS_FLAGS(wparam.loword() as u32) {
             flags if flags.contains(MK_LBUTTON) => Some(MouseButton::Left),
@@ -801,6 +825,7 @@ impl WindowsWindowInner {
 
         if !activated {
             this.state.cursor_visible.store(true, Ordering::Relaxed);
+            this.state.set_pointer_lock_inner(false, true);
         }
 
         // When the window is activated (gains focus), reset the modifier tracking state.

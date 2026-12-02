@@ -55,7 +55,7 @@ impl FrostedMaterial {
 }
 
 /// Neutral structure and independent semantic states; no application brand color.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Colors {
     pub canvas: Hsla,
     pub surface: Hsla,
@@ -77,6 +77,8 @@ pub struct Colors {
     pub info_hover: Hsla,
     pub info_pressed: Hsla,
     pub selection: Hsla,
+    pub text_selection_bg: Hsla,
+    pub text_selection_fg: Hsla,
     pub danger: Hsla,
     pub on_danger: Hsla,
     pub success: Hsla,
@@ -110,6 +112,8 @@ impl Colors {
                 info_hover: rgb(0x1e40af).into(),
                 info_pressed: rgb(0x1e3a8a).into(),
                 selection: rgb(0x1d4ed8).opacity(0.12).into(),
+                text_selection_bg: rgb(0x007aff).into(),
+                text_selection_fg: rgb(0xffffff).into(),
                 danger: rgb(0xdc2626).into(),
                 on_danger: rgb(0xffffff).into(),
                 success: rgb(0x15803d).into(),
@@ -140,6 +144,8 @@ impl Colors {
                 info_hover: rgb(0x93c5fd).into(),
                 info_pressed: rgb(0x3b82f6).into(),
                 selection: rgb(0x60a5fa).opacity(0.12).into(),
+                text_selection_bg: rgb(0x0a84ff).into(),
+                text_selection_fg: rgb(0xffffff).into(),
                 danger: rgb(0xf87171).into(),
                 on_danger: rgb(0x300a0e).into(),
                 success: rgb(0x4ade80).into(),
@@ -153,7 +159,7 @@ impl Colors {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
     pub unit: f32,
     pub control_height: f32,
@@ -181,7 +187,7 @@ impl Metrics {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Typography {
     pub family: SharedString,
     pub body: f32,

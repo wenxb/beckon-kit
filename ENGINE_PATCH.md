@@ -49,6 +49,18 @@ Bezel 仅参考公开材质行为文档；`beckon-kit` 的组件、状态和新�
 - `PlatformWindow::capture_scene_rgba` / `Window::capture_rendered_rgba` 与 WGPU
   `wgpu_renderer/snapshot.rs` 提供按需单次离屏 RGBA8 回读，供 `window::capture_region_image`
   生成离散动作缩略图；不新增常驻纹理，也不在常规帧内执行。
+- `PlatformWindow::set_pointer_lock` / `is_pointer_locked`、`Window::set_pointer_lock` 与
+  `MouseRelativeMoveEvent` 提供窗口原地指针锁定与相对位移流：Wayland 使用
+  `zwp_pointer_constraints_v1` + `zwp_relative_pointer_v1`，X11 使用
+  `grab_pointer(confine_to = window)` + 中心锚点回弹，macOS 使用
+  `CGAssociateMouseAndMouseCursorPosition(false)` + `NSEvent.deltaX/deltaY`，Windows 使用
+  `ClipCursor` + 中心锚点回弹；失焦与窗口销毁时自动解锁。
+- `BackdropBlur::mask_tile` 与 `Window::paint_backdrop_blur_masked` 支持以 sprite atlas 中
+  已光栅化的任意形状 alpha 遮罩单次合成毛玻璃高斯模糊，供异形/扇形毛玻璃复用且避免二次模糊。
+- `gpui-pre-linux` Wayland `wl_pointer` 轴事件改在 `wl_pointer::Event::Frame` 内统一解析并每帧
+  重置当帧 `axis_source`，按 `discrete`/`AxisValue120` → `Wheel|WheelTilt` → `Finger|Continuous`
+  顺序生成 `ScrollDelta`，消除 `Axis` 先于 `AxisSource` 到达或触控板之后切回鼠标滚轮时误发
+  `ScrollDelta::Pixels` 的问题。
 
 尚未经过真实 macOS / Windows 设备验收；补丁不把默认 Server decoration 当成系统
 圆角半径证据，不承诺任意原生阴影参数。

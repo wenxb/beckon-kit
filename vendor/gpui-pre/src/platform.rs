@@ -1222,6 +1222,16 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn appearance(&self) -> WindowAppearance;
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;
     fn mouse_position(&self) -> Point<Pixels>;
+    /// Requests locking the pointer in place so it cannot leave the window,
+    /// streaming relative deltas via [`PlatformInput::MouseRelativeMove`].
+    /// Returns `true` when pointer lock is active or armed on this window.
+    fn set_pointer_lock(&self, _locked: bool) -> bool {
+        false
+    }
+    /// Returns whether pointer lock is currently active or armed on this window.
+    fn is_pointer_locked(&self) -> bool {
+        false
+    }
     fn modifiers(&self) -> Modifiers;
     fn capslock(&self) -> Capslock;
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler);

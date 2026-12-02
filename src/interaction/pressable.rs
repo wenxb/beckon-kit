@@ -19,12 +19,11 @@ pub(crate) struct Pressable {
 
 impl Pressable {
     pub fn render(self, window: &mut Window, cx: &mut App) -> (Stateful<Div>, bool) {
-        let selector = self.id.to_string();
         let mut element = div()
             .id(self.id.clone())
             .role(self.role)
             .aria_label(self.label)
-            .debug_selector(move || selector);
+            .debug_selector(|| self.id.to_string());
         let focus = control_focus(self.id.clone(), self.focus, window, cx).tab_stop(self.enabled);
         element = element.track_focus(&focus);
         if !self.enabled {
@@ -33,7 +32,7 @@ impl Pressable {
 
         let theme = Theme::current(cx);
         let keyboard = window.use_keyed_state((self.id, "keyboard-press"), cx, |_, _| false);
-        if !focus.is_focused(window) {
+        if !focus.is_focused(window) && *keyboard.read(cx) {
             keyboard.update(cx, |pressed, _| *pressed = false);
         }
         let pressed = *keyboard.read(cx);

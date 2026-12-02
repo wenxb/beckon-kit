@@ -127,9 +127,14 @@ impl EntityInputHandler for TextField {
         if self.disabled {
             return;
         }
+        let prev = (self.buffer.anchor(), self.buffer.head());
         self.buffer.select_utf16(range);
+        if (self.buffer.anchor(), self.buffer.head()) == prev {
+            return;
+        }
         self.preferred_x = None;
         self.reveal_caret = true;
+        self.reset_caret_blink(cx);
         cx.notify();
     }
 

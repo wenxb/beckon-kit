@@ -6,10 +6,21 @@ impl TextField {
     pub(super) fn key_down(
         &mut self,
         event: &KeyDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.disabled || event.prefer_character_input || self.buffer.composing() {
+            return;
+        }
+        if let Some(ext_rc) = self.extension.clone()
+            && let Ok(mut ext) = ext_rc.try_borrow_mut()
+            && ext.on_key_down(event, self, window, cx)
+        {
+            self.reveal_caret = true;
+            self.reset_caret_blink(cx);
+            self.invalidate_projection_cache();
+            cx.notify();
+            cx.stop_propagation();
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -23,6 +34,7 @@ impl TextField {
             } else if !modifiers.alt && editable && self.buffer.replace(None, "\n") {
                 self.changed(cx);
             }
+            self.reset_caret_blink(cx);
             cx.notify();
             cx.stop_propagation();
             return;
@@ -33,9 +45,16 @@ impl TextField {
                 "c" | "x" => {
                     let selection = self.buffer.selection();
                     if !self.masked && !selection.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.buffer.text()[selection].into(),
-                        ));
+                        let copied = self
+                            .extension
+                            .as_ref()
+                            .and_then(|ext| {
+                                ext.try_borrow()
+                                    .ok()
+                                    .and_then(|e| e.on_copy_selection(self.buffer.text(), selection.clone()))
+                            })
+                            .unwrap_or_else(|| self.buffer.text()[selection].to_owned());
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied));
                         if key == "x" && editable && self.buffer.replace(None, "") {
                             self.changed(cx);
                         }
@@ -125,6 +144,7 @@ impl TextField {
         } else {
             return;
         }
+        self.reset_caret_blink(cx);
         cx.notify();
         self.reveal_caret = true;
         cx.stop_propagation();
@@ -164,32 +184,30 @@ impl TextField {
                 }
                 return true;
             }
-            if (matches!(key, "home" | "end") && !modifiers.control && !modifiers.platform)
-                || (line && matches!(key, "left" | "right"))
-            {
-                if let Some(geometry) = &self.geometry {
-                    let end = matches!(key, "end" | "right");
-                    self.buffer
-                        .move_to(geometry.row_edge(self.buffer.head(), end), modifiers.shift);
-                }
+            if matches!(key, "home" | "end") || (line && matches!(key, "left" | "right")) {
+                let end = matches!(key, "end" | "right");
+                let position = if modifiers.control && !cfg!(target_os = "macos") {
+                    if end { self.buffer.text().len() } else { 0 }
+                } else {
+                    self.geometry
+                        .as_ref()
+                        .map_or(self.buffer.head(), |geometry| {
+                            geometry.row_edge(self.buffer.head(), end)
+                        })
+                };
+                self.buffer.move_to(position, modifiers.shift);
                 self.preferred_x = None;
                 return true;
             }
         }
-        self.preferred_x = None;
         match key {
-            "left" if line => self.buffer.move_to(0, modifiers.shift),
-            "right" if line => self
-                .buffer
-                .move_to(self.buffer.text().len(), modifiers.shift),
             "left" => self.buffer.move_horizontal(false, modifiers.shift, word),
             "right" => self.buffer.move_horizontal(true, modifiers.shift, word),
-            "home" => self.buffer.move_to(0, modifiers.shift),
-            "end" => self
-                .buffer
-                .move_to(self.buffer.text().len(), modifiers.shift),
+            "home" | "up" => self.buffer.move_to(0, modifiers.shift),
+            "end" | "down" => self.buffer.move_to(self.buffer.text().len(), modifiers.shift),
             _ => return false,
         }
+        self.preferred_x = None;
         true
     }
 }

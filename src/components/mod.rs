@@ -30,5 +30,9 @@ pub use select::{Select, SelectOption};
 pub use slider::Slider;
 pub use surface::Surface;
 pub use tabs::Tabs;
-pub use text_field::{TextField, TextFieldEvent, TextFieldVariant};
+pub use text_field::{
+    FieldGeometry, LayoutLine, TextField, TextFieldEvent, TextFieldExtension, TextFieldRenderCtx,
+    TextFieldVariant, TextProjection, TextProjectionSegment, VisualRowSlice,
+    split_runs_for_selection,
+};
 pub use virtual_list::VirtualList;

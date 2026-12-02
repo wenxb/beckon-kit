@@ -813,6 +813,7 @@ impl Drop for WaylandWindow {
         }
 
         let client = state.client.clone();
+        client.set_pointer_lock(&state.surface, false);
 
         crate::fast::composition::wayland::Composition::destroy(&state.fast_composition);
         state.renderer.take();
@@ -1922,6 +1923,22 @@ impl PlatformWindow for WaylandWindow {
             .borrow()
             .mouse_location
             .unwrap_or_default()
+    }
+
+    fn set_pointer_lock(&self, locked: bool) -> bool {
+        let state = self.borrow();
+        let client = state.client.clone();
+        let surface = state.surface.clone();
+        drop(state);
+        client.set_pointer_lock(&surface, locked)
+    }
+
+    fn is_pointer_locked(&self) -> bool {
+        let state = self.borrow();
+        let client = state.client.clone();
+        let surface_id = state.surface.id();
+        drop(state);
+        client.is_pointer_locked(&surface_id)
     }
 
     fn modifiers(&self) -> Modifiers {

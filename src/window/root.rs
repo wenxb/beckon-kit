@@ -109,11 +109,21 @@ impl<V: Render + 'static> WindowRoot<V> {
     }
     /// Window-local overlay content; the caller owns focus and dismissal behavior.
     pub fn set_overlay(&mut self, overlay: Option<gpui::AnyView>, cx: &mut Context<Self>) {
+        if self.overlay.as_ref().map(gpui::AnyView::entity_id)
+            == overlay.as_ref().map(gpui::AnyView::entity_id)
+        {
+            return;
+        }
         self.overlay = overlay;
         cx.notify();
     }
     /// Optional integrated-titlebar content, beside the drag area and platform controls.
     pub fn set_titlebar_content(&mut self, content: Option<gpui::AnyView>, cx: &mut Context<Self>) {
+        if self.titlebar_content.as_ref().map(gpui::AnyView::entity_id)
+            == content.as_ref().map(gpui::AnyView::entity_id)
+        {
+            return;
+        }
         self.titlebar_content = content;
         cx.notify();
     }
@@ -144,9 +154,18 @@ impl<V: Render + 'static> WindowRoot<V> {
     }
     /// Pin this window to a local theme; other windows keep following the app theme.
     pub fn set_theme(&mut self, theme: impl Into<Arc<Theme>>, cx: &mut Context<Self>) {
-        self.config.theme = Some(theme.into());
-        cx.refresh_windows();
-        cx.notify();
+        let theme = theme.into();
+        if self.config.theme.as_deref() == Some(theme.as_ref()) {
+            return;
+        }
+        let changed = *self.theme != *theme;
+        self.config.theme = Some(theme.clone());
+        if changed {
+            cx.refresh_windows();
+            cx.notify();
+        } else {
+            self.theme = theme;
+        }
     }
     pub fn set_client_style(
         &mut self,
@@ -288,9 +307,13 @@ impl<V: Render + 'static> Render for WindowRoot<V> {
             .clone()
             .unwrap_or_else(|| Theme::global(cx));
         if !Arc::ptr_eq(&theme, &self.theme) {
-            self.config.client.retheme(&self.theme, &theme);
-            self.theme = theme;
-            self.refresh(window, cx);
+            if *theme != *self.theme {
+                self.config.client.retheme(&self.theme, &theme);
+                self.theme = theme;
+                self.refresh(window, cx);
+            } else {
+                self.theme = theme;
+            }
         }
         let client = self.status.owner == FrameOwner::Client;
         let linux = Platform::current() == Platform::Linux;

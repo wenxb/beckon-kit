@@ -66,10 +66,10 @@ impl ParentElement for Surface {
 impl RenderOnce for Surface {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let selector = self.id.to_string();
+        let id = self.id;
         let mut body = div()
-            .id(self.id)
-            .debug_selector(move || selector)
+            .id(id.clone())
+            .debug_selector(|| id.to_string())
             .block_mouse_except_scroll()
             .flex()
             .flex_col()
@@ -135,14 +135,16 @@ pub(super) fn material_background(
             }
         });
     let edge = style.border_widths.to_pixels(window.rem_size());
-    let mut background = div()
-        .absolute()
-        .top(-edge.top)
-        .right(-edge.right)
-        .bottom(-edge.bottom)
-        .left(-edge.left);
-    let mut background_style = Style::default();
-    background_style.refine(background.style());
+    let background_style = Style {
+        position: gpui::Position::Absolute,
+        inset: Edges {
+            top: (-edge.top).into(),
+            right: (-edge.right).into(),
+            bottom: (-edge.bottom).into(),
+            left: (-edge.left).into(),
+        },
+        ..Style::default()
+    };
     SurfaceElement {
         style: background_style,
         corners: style.corner_radii,

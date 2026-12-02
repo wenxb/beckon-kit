@@ -83,13 +83,15 @@ impl CheckRecipe {
             window,
             cx,
         );
-        let mixed = control_transition(
-            (self.id.clone(), "check-mark"),
-            state == CheckState::Mixed,
-            !enabled,
-            window,
-            cx,
-        );
+        let mixed = (!switch).then(|| {
+            control_transition(
+                (self.id.clone(), "check-mark"),
+                state == CheckState::Mixed,
+                !enabled,
+                window,
+                cx,
+            )
+        });
         let callback = self.callback.map(|callback| {
             Rc::new(
                 move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -176,6 +178,7 @@ impl CheckRecipe {
                 )
         } else {
             let ink = selected_ink.opacity(phase.0.clamp(0.0, 1.0));
+            let mixed = mixed.expect("checkbox mark transition");
             indicator
                 .size(px(18.0))
                 .rounded(px(4.0))
@@ -184,14 +187,11 @@ impl CheckRecipe {
                 .border_color(
                     phase.interpolate_clamped(colors.border.to_rgb(), selected_color.to_rgb()),
                 )
-                .child(
-                    div().size_full().child(
+                .when(ink.a > 0.0, |el| {
+                    el.child(
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
-                                if ink.a == 0.0 {
-                                    return;
-                                }
                                 let mut path = PathBuilder::stroke(px(1.6));
                                 let x = |a, b| mixed.interpolate(px(a), px(b));
                                 path.move_to(bounds.origin + point(x(3.0, 4.0), px(8.0)));
@@ -201,8 +201,8 @@ impl CheckRecipe {
                             },
                         )
                         .size_full(),
-                    ),
-                )
+                    )
+                })
         });
         if self.label_visible {
             element = element.child(div().min_w_0().child(self.label));
