@@ -35,10 +35,11 @@ impl EntityInputHandler for TextField {
         self.buffer.marked_utf16()
     }
 
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.buffer.composing() {
             self.buffer.unmark();
             self.changed(cx);
+            window.invalidate_character_coordinates();
         }
     }
 
@@ -46,7 +47,7 @@ impl EntityInputHandler for TextField {
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.disabled || self.read_only {
@@ -58,6 +59,7 @@ impl EntityInputHandler for TextField {
         } else {
             cx.notify();
         }
+        window.invalidate_character_coordinates();
     }
 
     fn replace_and_mark_text_in_range(
@@ -65,7 +67,7 @@ impl EntityInputHandler for TextField {
         range: Option<Range<usize>>,
         text: &str,
         selection: Option<Range<usize>>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.disabled || self.read_only {
@@ -73,6 +75,7 @@ impl EntityInputHandler for TextField {
         }
         self.buffer.compose(range, text, selection);
         self.changed(cx);
+        window.invalidate_character_coordinates();
     }
 
     fn bounds_for_range(
@@ -121,7 +124,7 @@ impl EntityInputHandler for TextField {
     fn set_selected_text_range(
         &mut self,
         range: Range<usize>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.disabled {
@@ -135,6 +138,7 @@ impl EntityInputHandler for TextField {
         self.preferred_x = None;
         self.reveal_caret = true;
         self.reset_caret_blink(cx);
+        window.invalidate_character_coordinates();
         cx.notify();
     }
 

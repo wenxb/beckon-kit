@@ -578,3 +578,23 @@ fn extension_projection_cache_skips_redundant_and_idle_blink_rebuilds(
     support::frame(cx, window);
     assert_eq!(calls.get(), after_switch + 1);
 }
+
+#[gpui::test]
+fn focused_field_invalidates_ime_coordinates_only_when_caret_moves(cx: &mut gpui::TestAppContext) {
+    let (window, _, input) = fixture(cx);
+    let drain = |cx: &mut gpui::TestAppContext| cx.update_window(window, |_, w, cx| w.simulate_next_frame(cx)).unwrap();
+    assert!(drain(cx) > 0);
+    cx.executor().advance_clock(std::time::Duration::from_millis(400));
+    support::frame(cx, window);
+    let _ = drain(cx);
+    support::frame(cx, window);
+    assert_eq!(drain(cx), 0);
+    cx.simulate_input(window, "a");
+    support::frame(cx, window);
+    assert!(drain(cx) > 0);
+    support::frame(cx, window);
+    assert_eq!(drain(cx), 0);
+    support::press(cx, window, "left");
+    assert!(drain(cx) > 0);
+    assert_eq!(input.read_with(cx, |f, _| f.value().to_owned()), "a");
+}

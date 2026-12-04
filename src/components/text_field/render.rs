@@ -97,6 +97,9 @@ impl Render for TextField {
         let theme = Theme::current(cx);
         let enabled = !self.disabled;
         let is_focused = enabled && self.focus.is_focused(window);
+        if !is_focused {
+            self.last_ime_rect = None;
+        }
         let mut text_style = window.text_style().clone();
         let multiline = self.buffer.multiline();
         // Root / ThemeScope already seed window.text_style(); re-applying theme.text_style() here
@@ -343,9 +346,9 @@ impl Render for TextField {
                     multiline,
                     self.shape_cache.clone(),
                 ),
-                move |bounds, mut geometry, placeholder, _, cx| {
+                move |bounds, mut geometry, placeholder, window, cx| {
                     let width = (bounds.size.width - px(2.0)).max(px(1.0));
-                    let (geometry, scrolled) = entity.update(cx, |field, _| {
+                    let (geometry, scrolled, ime_moved) = entity.update(cx, |field, _| {
                         let cursor = geometry.position(head) - bounds.origin;
                         if field.reveal_caret {
                             if !multiline {
@@ -377,9 +380,40 @@ impl Render for TextField {
                         let scrolled = field.scroll_x != px(0.0) || field.scroll_y != px(0.0);
                         geometry.origin -= point(field.scroll_x, field.scroll_y);
                         field.reveal_caret = false;
+                        // Push updated caret/composition rect to platform IME only when it moves,
+                        // avoiding spurious next-frame callbacks on idle caret blink repaints.
+                        let ime_moved = if enabled && field.focus.is_focused(window) {
+                            let anchor = marked_bytes.as_ref().map_or(head, |m| m.start);
+                            let pos = geometry.position(anchor);
+                            let x = pos
+                                .x
+                                .clamp(geometry.bounds.left(), geometry.bounds.right());
+                            let y = pos.y.clamp(
+                                geometry.bounds.top(),
+                                (geometry.bounds.bottom() - geometry.line_height)
+                                    .max(geometry.bounds.top()),
+                            );
+                            let key = (
+                                f32::from(x).round() as i32,
+                                f32::from(y).round() as i32,
+                                f32::from(geometry.line_height).round() as i32,
+                            );
+                            if field.last_ime_rect != Some(key) {
+                                field.last_ime_rect = Some(key);
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            field.last_ime_rect = None;
+                            false
+                        };
                         field.geometry = Some(geometry.clone());
-                        (geometry, scrolled)
+                        (geometry, scrolled, ime_moved)
                     });
+                    if ime_moved {
+                        window.invalidate_character_coordinates();
+                    }
                     (geometry, placeholder, scrolled)
                 },
                 move |bounds, (geometry, placeholder, scrolled), window, cx| {

@@ -76,6 +76,7 @@ pub struct TextField {
     blink_only_render: bool,
     last_project_at: Option<Instant>,
     was_focused: bool,
+    last_ime_rect: Option<(i32, i32, i32)>,
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
@@ -123,6 +124,7 @@ impl TextField {
             blink_only_render: false,
             last_project_at: None,
             was_focused: false,
+            last_ime_rect: None,
         }
     }
 
@@ -443,6 +445,7 @@ impl TextField {
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         if !self.disabled {
             self.focus.focus(window, cx);
+            window.invalidate_character_coordinates();
         }
     }
 
@@ -454,8 +457,10 @@ impl TextField {
         self.buffer.select(len, len);
         self.preferred_x = None;
         self.reveal_caret = true;
+        self.last_ime_rect = None;
         self.reset_caret_blink(cx);
         self.focus.focus(window, cx);
+        window.invalidate_character_coordinates();
         cx.notify();
     }
 
@@ -484,6 +489,7 @@ impl TextField {
         self.dragging = true;
         self.drag_origin = None;
         self.select_at(event.position, event.modifiers.shift, event.click_count, cx);
+        window.invalidate_character_coordinates();
     }
 
     pub(super) fn continue_drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
