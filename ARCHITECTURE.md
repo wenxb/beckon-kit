@@ -28,8 +28,8 @@ GPUI engine / image / unicode-segmentation / markdown
 
 GPUI、平台包严格使用同一发布版本。平台启动代码由 opt-in `platform` feature
 引入；gallery / test-support 按需启用它。以后业务接入只在应用层新增依赖，库仍然不知道 `Item`、插件、仓储与窗口生命周期。
-实时模糊是用户确认的引擎层扩展例外：在 `vendor/gpui-pre*` 补充场景原语、
-能力检测和 WGPU 实现；八个 vendor 包使用库内相对 path 依赖保留一个引擎，
+实时模糊是用户确认的引擎层扩展例外：在 `vendor/gpui-fast*` 补充场景原语、
+能力检测和 WGPU 实现；十一个 vendor 包使用库内相对 path 依赖保留一个引擎，
 库和消费者均不需要 `[patch.crates-io]`，不修改业务组件。
 
 ## 状态模型

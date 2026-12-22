@@ -61,10 +61,11 @@ pub fn mouse_up(cx: &mut TestAppContext, handle: AnyWindowHandle, position: Poin
 }
 
 pub fn key_down(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
+    let keystroke = keystroke(key);
     cx.update_window(handle, |_, window, cx| {
         window.dispatch_event(
             KeyDownEvent {
-                keystroke: Keystroke::parse(key).unwrap(),
+                keystroke: keystroke.clone(),
                 is_held: false,
                 prefer_character_input: false,
             }
@@ -77,17 +78,26 @@ pub fn key_down(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
 }
 
 pub fn key_up(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
+    let keystroke = keystroke(key);
     cx.update_window(handle, |_, window, cx| {
         window.dispatch_event(
-            KeyUpEvent {
-                keystroke: Keystroke::parse(key).unwrap(),
-            }
-            .to_platform_input(),
+            KeyUpEvent { keystroke }.to_platform_input(),
             cx,
         );
     })
     .unwrap();
     frame(cx, handle);
+}
+
+fn keystroke(key: &str) -> Keystroke {
+    let os = if cfg!(target_os = "macos") {
+        gpui::OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        gpui::OperatingSystem::Windows
+    } else {
+        gpui::OperatingSystem::Linux
+    };
+    Keystroke::parse_with_os(key, os).unwrap()
 }
 
 pub fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {

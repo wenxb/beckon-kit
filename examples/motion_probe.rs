@@ -35,12 +35,6 @@ struct Measured {
     metrics: Rc<RefCell<Metrics>>,
     requested_at: Option<Instant>,
 }
-impl IntoElement for Measured {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for Measured {
     type RequestLayoutState = ();
     type PrepaintState = ();

@@ -50,26 +50,32 @@ fn caption_buttons_paint_full_circles_in_both_themes_and_densities(cx: &mut Test
                 support::frame(cx, window);
                 support::with_window(cx, window, |window, _| {
                     let bounds = bounds.scale(window.scale_factor());
-                    let quad = window
+                    let quads: Vec<_> = window
                         .painted_quads()
                         .into_iter()
-                        .find(|quad| {
+                        .filter(|quad| {
                             quad.bounds == bounds
                                 && quad.background.as_solid() == Some(theme.colors.hover)
                         })
-                        .expect("hover must paint the circular button surface");
+                        .collect();
+                    assert!(
+                        !quads.is_empty(),
+                        "hover must paint the circular button surface"
+                    );
                     let radius = bounds.size.width / 2.0;
-                    for corner in [
-                        quad.corner_radii.top_left,
-                        quad.corner_radii.top_right,
-                        quad.corner_radii.bottom_left,
-                        quad.corner_radii.bottom_right,
-                    ] {
-                        assert!(
-                            corner >= radius,
-                            "rounded_full must reach half the diameter"
-                        );
-                    }
+                    assert!(
+                        quads.iter().any(|quad| {
+                            [
+                                quad.corner_radii.top_left,
+                                quad.corner_radii.top_right,
+                                quad.corner_radii.bottom_left,
+                                quad.corner_radii.bottom_right,
+                            ]
+                            .into_iter()
+                            .all(|corner| corner >= radius)
+                        }),
+                        "rounded_full must reach half the diameter"
+                    );
                 });
                 assert_eq!(support::bounds(cx, window, selector), bounds);
             }

@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, AvailableSpace, Bounds, Canvas, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Refineable, SharedString, Style, StyleRefinement, Styled,
+    LayoutId, Pixels, Refineable, SharedString, Style, StyleRefinement, Styled,
     TextAlign, TextRun, Window, canvas, px, size,
 };
 
@@ -200,13 +200,6 @@ impl<T: 'static> FieldCanvas<T> {
             ),
             layout,
         }
-    }
-}
-
-impl<T: 'static> IntoElement for FieldCanvas<T> {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 

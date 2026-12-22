@@ -304,8 +304,8 @@ impl Render for TextField {
                     }),
                 );
             if multiline {
-                element = element.on_scroll_wheel(cx.listener(
-                    |field, event: &gpui::ScrollWheelEvent, _, cx| {
+                element = element.on_scroll(cx.listener(
+                    |field, event: &gpui::ScrollEvent, _, cx| {
                         if let Some(geometry) = &field.geometry {
                             let delta = event.delta.pixel_delta(geometry.line_height);
                             let maximum =

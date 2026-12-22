@@ -85,18 +85,23 @@ fn multiline_enter_submits_only_with_control_or_command_and_undoes_newlines(
         support::press(cx, window, key);
     }
     assert_eq!(host.read_with(cx, |host, _| host.events.iter().filter(|event| matches!(event, TextFieldEvent::Submitted(value) if &**value == "first\n文🦀")).count()), 2);
-    let modifier = if cfg!(target_os = "macos") {
-        "cmd"
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
     } else {
-        "ctrl"
+        "ctrl-z"
     };
-    support::press(cx, window, &format!("{modifier}-z"));
-    support::press(cx, window, &format!("{modifier}-z"));
+    support::press(cx, window, undo);
+    support::press(cx, window, undo);
     assert_eq!(
         input.read_with(cx, |field, _| field.value().to_owned()),
         "first"
     );
-    support::press(cx, window, &format!("{modifier}-shift-z"));
+    let redo = if cfg!(target_os = "macos") {
+        "cmd-shift-z"
+    } else {
+        "ctrl-shift-z"
+    };
+    support::press(cx, window, redo);
     assert_eq!(
         input.read_with(cx, |field, _| field.value().to_owned()),
         "first\n"
@@ -278,7 +283,7 @@ fn multiline_wrapping_hit_testing_candidate_bounds_and_scroll_share_geometry(
         2..2
     );
     // Wheel scrolling must not immediately snap back to the unchanged caret.
-    gpui::VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent {
+    gpui::VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), -first.size.height * 2.0)),
         ..Default::default()

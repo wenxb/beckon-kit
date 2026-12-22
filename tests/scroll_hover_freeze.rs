@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use gpui::{
     AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta,
-    ScrollHandle, ScrollWheelEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ScrollHandle, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestAppContext, TouchPhase, UniformListScrollHandle, VisualTestContext, Window, anchored,
     deferred, div, point, px, rgb, uniform_list,
 };
@@ -105,11 +105,12 @@ fn refresh_and_park(visual: &mut VisualTestContext) {
 }
 
 fn send_wheel(visual: &mut VisualTestContext, pos: Point<Pixels>, dy: f32) {
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: pos,
         delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
         modifiers: Default::default(),
         touch_phase: TouchPhase::Moved,
+        source: Default::default(),
     });
     visual.run_until_parked();
 }

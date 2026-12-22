@@ -87,7 +87,8 @@ impl<V: Render + 'static> WindowRoot<V> {
             cx.observe_window_appearance(window, Self::refresh),
             cx.observe_window_display(window, Self::refresh),
         ];
-        let clip = gpui::RoundedClip::new(status.geometry.visible, status.geometry.corner_radii);
+        let clip = gpui::RoundedClip::new(status.geometry.visible, status.geometry.corner_radii)
+            .with_backdrop_source_clip();
         let theme = config.theme.clone().unwrap_or_else(|| Theme::global(cx));
         let mut root = Self {
             content,

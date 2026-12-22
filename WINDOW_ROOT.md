@@ -122,7 +122,7 @@ enum FrameMode {
 平台适配首先是少量 `cfg` 分支与纯策略函数，不做公开可插拔的后端框架。
 Kit 中不引入 `unsafe` 和原生 handle 操作；确实缺少的安全 API 应补在 GPUI 对应平台层。
 
-核对当前 GPUI 0.3.9 后，有三个需要守住的限制：
+核对当前 GPUI 0.3.0（gpui-fast 0.1.24）后，有三个需要守住的限制：
 
 - `window_decorations()` 主要描述 Linux 装饰协商；非 Linux 的默认 `Server` 返回值
   不能当成“平台一定画了完整标题栏”的证据。

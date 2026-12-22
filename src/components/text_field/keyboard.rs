@@ -39,7 +39,7 @@ impl TextField {
             cx.stop_propagation();
             return;
         }
-        if modifiers.secondary() && !modifiers.alt {
+        if modifiers.secondary(cx) && !modifiers.alt {
             match key {
                 "a" => self.buffer.select_all(),
                 "c" | "x" => {

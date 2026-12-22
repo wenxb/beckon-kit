@@ -166,13 +166,6 @@ pub(super) struct SurfaceElement {
     shadows: Vec<BoxShadow>,
 }
 
-impl IntoElement for SurfaceElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for SurfaceElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -258,13 +251,6 @@ impl Layered {
         Self {
             child: child.into_any_element(),
         }
-    }
-}
-
-impl IntoElement for Layered {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 

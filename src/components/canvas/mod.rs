@@ -140,7 +140,7 @@ impl RenderOnce for Canvas {
                 }
                 cx.stop_propagation();
             })
-            .on_scroll_wheel(move |event, window, cx| {
+            .on_scroll(move |event, window, cx| {
                 let state = wheel_input.read(cx);
                 let local = state.local(event.position);
                 if !state.bounds.contains(&event.position)

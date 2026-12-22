@@ -4,7 +4,7 @@
 - 独立仓库为 https://github.com/wenxb/beckon-kit；根目录是普通 Cargo package `beckon-kit` 0.1.0、edition 2024、Apache-2.0，不是宿主 workspace 成员。八个同版本 vendor 包通过相对 path 依赖连接；库和消费者都不能依赖 `[patch.crates-io]` 接线。
 - 禁止依赖 `gpui-kit`、`gpui-base`、`gpui-component`、`bezel` 或任何 Beckon 业务 crate。
 - 组件及视觉设计原创；可以读底层 GPUI API 和参考库的公开行为文档，不复制其他组件库实现。
-- 一个 GPUI 引擎身份；宿主通过 `beckon_kit::gpui` 使用类型、trait 和宏，通过 opt-in `platform` feature 使用 `beckon_kit::platform`，不直接声明 GPUI 或平台包依赖。升级 `gpui-pre` 与平台包必须同版本并重新验证，不能静默引入第二套引擎。
+- 一个 GPUI 引擎身份；宿主通过 `beckon_kit::gpui` 使用类型、trait 和宏，通过 opt-in `platform` feature 使用 `beckon_kit::platform`，不直接声明 GPUI 或平台包依赖。升级 `gpui-fast` 与平台包必须同版本并重新验证，不能静默引入第二套引擎。
 - 简单组件采用受控值 + 请求回调；内部状态只保存焦点、按压、拖动等交互状态。
 - 令牌在 `theme/`，行为在 `interaction/` 或 `text/`，材质后端在 `material/`，组件在 `components/`。
 - 不把布局、文本造型、Unicode 分词、图片滤波重新实现成第二套基础设施。

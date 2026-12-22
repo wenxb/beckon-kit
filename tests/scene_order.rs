@@ -55,10 +55,10 @@ fn nested_layers_cannot_move_an_emitted_primitive_past_the_next_blur() {
     scene.insert_primitive(quad(full, color(0xffffff)));
     scene.pop_layer();
     scene.pop_layer();
-    let highest_emitted = scene.quads[0].order;
     scene.insert_primitive(blur(full, 12.0));
     scene.pop_layer();
     scene.finish();
+    let highest_emitted = scene.quads[0].order;
     assert!(scene.backdrop_blurs[1].order > highest_emitted);
     let orders = emitted_orders(&scene);
     assert!(

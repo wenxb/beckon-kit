@@ -22,7 +22,14 @@ fn assert_feedback(gallery: &Entity<Gallery>, cx: &TestAppContext, expected: &st
 }
 
 fn press_key(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    let keystroke = Keystroke::parse(key).unwrap();
+    let os = if cfg!(target_os = "macos") {
+        gpui::OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        gpui::OperatingSystem::Windows
+    } else {
+        gpui::OperatingSystem::Linux
+    };
+    let keystroke = Keystroke::parse_with_os(key, os).unwrap();
     for event in [
         KeyDownEvent {
             keystroke: keystroke.clone(),
@@ -104,7 +111,7 @@ fn document_scroll_leaves_navigation_fixed_and_resets_on_page_changes(cx: &mut T
     let sidebar = test_support::bounds(cx, window, "gallery-sidebar");
     let header = test_support::bounds(cx, window, "gallery-header");
     let content = test_support::bounds(cx, window, "gallery-scroll");
-    gpui::VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent {
+    gpui::VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollEvent {
         position: content.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-500.0))),
         ..Default::default()

@@ -1,6 +1,6 @@
 use gpui::{
     A11ySubtreeBuilder, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Role, Window, accesskit::Node,
+    LayoutId, Pixels, Role, Window, accesskit::Node,
 };
 
 /// Add states that GPUI's div builders do not expose without a parallel a11y tree.
@@ -47,14 +47,6 @@ impl<E> Semantic<E> {
 
     pub(crate) fn multiline(mut self, value: bool) -> Self {
         self.multiline = value;
-        self
-    }
-}
-
-impl<E: Element> IntoElement for Semantic<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
         self
     }
 }

@@ -10,10 +10,11 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = {"gpui-kit", "gpui-kit-assets", "gpui-base", "gpui-component", "bezel"}
-ENGINE_VERSION = "0.3.9"
+ENGINE_VERSION = "0.1.24"
 VENDORED = {
-    "gpui-pre", "gpui-pre-platform", "gpui-pre-linux", "gpui-pre-wgpu",
-    "gpui-pre-apple", "gpui-pre-macos", "gpui-pre-windows", "gpui-pre-web",
+    "gpui-fast", "gpui-fast-platform", "gpui-fast-linux", "gpui-fast-wgpu",
+    "gpui-fast-apple", "gpui-fast-macos", "gpui-fast-windows", "gpui-fast-web",
+    "gpui-fast-d3d11", "gpui-fast-ios", "gpui-fast-macros",
 }
 
 
@@ -51,14 +52,15 @@ def check_engine_sources() -> None:
     # New/split modules obey the source limit; unrelated upstream legacy files
     # keep their original layout instead of undergoing a cosmetic mass rewrite.
     modules = [
-        ROOT / "vendor/gpui-pre/src/scene",
-        ROOT / "vendor/gpui-pre/src/window/backdrop.rs",
-        ROOT / "vendor/gpui-pre/src/window/rounded_clip.rs",
-        ROOT / "vendor/gpui-pre/src/platform/test/window_frame.rs",
-        ROOT / "vendor/gpui-pre/src/app/test_context/window_frame.rs",
-        ROOT / "vendor/gpui-pre/src/app/test_context/backdrop.rs",
-        ROOT / "vendor/gpui-pre-wgpu/src/backdrop",
-        ROOT / "vendor/gpui-pre-wgpu/src/wgpu_renderer",
+        ROOT / "vendor/gpui-fast/src/scene",
+        ROOT / "vendor/gpui-fast/src/window/backdrop.rs",
+        ROOT / "vendor/gpui-fast/src/window/rounded_clip.rs",
+        ROOT / "vendor/gpui-fast/src/window/inherited_scope.rs",
+        ROOT / "vendor/gpui-fast/src/platform/test/window_frame.rs",
+        ROOT / "vendor/gpui-fast/src/app/test_context/window_frame.rs",
+        ROOT / "vendor/gpui-fast/src/app/test_context/backdrop.rs",
+        ROOT / "vendor/gpui-fast-wgpu/src/backdrop",
+        ROOT / "vendor/gpui-fast-wgpu/src/wgpu_renderer",
     ]
     for module in modules:
         for file in module.rglob("*") if module.is_dir() else [module]:
@@ -71,10 +73,10 @@ def check_engine_resolution() -> None:
         ["cargo", "metadata", "--locked", "--format-version", "1"],
         cwd=ROOT, text=True, capture_output=True, check=True,
     )
-    engines = [package for package in json.loads(metadata.stdout)["packages"] if package["name"] == "gpui-pre"]
+    engines = [package for package in json.loads(metadata.stdout)["packages"] if package["name"] == "gpui-fast"]
     assert len(engines) == 1 and engines[0]["source"] is None, "expected exactly one local GPUI engine"
     assert engines[0]["version"] == ENGINE_VERSION, "resolved GPUI engine version differs"
-    assert Path(engines[0]["manifest_path"]).resolve() == (ROOT / "vendor/gpui-pre/Cargo.toml").resolve(), (
+    assert Path(engines[0]["manifest_path"]).resolve() == (ROOT / "vendor/gpui-fast/Cargo.toml").resolve(), (
         "resolved GPUI engine is not the vendored source"
     )
 
@@ -82,9 +84,9 @@ def check_engine_resolution() -> None:
 def check() -> None:
     manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
     assert manifest["features"]["default"] == [], "platform/gallery must remain opt-in"
-    assert manifest["dependencies"]["gpui"]["package"] == "gpui-pre"
+    assert manifest["dependencies"]["gpui"]["package"] == "gpui-fast"
     platform = manifest["dependencies"]["gpui_platform"]
-    assert platform["package"] == "gpui-pre-platform"
+    assert platform["package"] == "gpui-fast-platform"
     assert platform["optional"], "platform bootstrap leaked into the default library"
     check_engine_sources()
     check_engine_resolution()
@@ -111,7 +113,7 @@ def check() -> None:
         forbidden |= {name for name in packages if name.startswith("beckon-") and name != "beckon-kit"}
         assert not forbidden, f"forbidden component/business dependencies: {sorted(forbidden)}"
         engines = set(re.findall(r"^(gpui-pre|gpui-fast|gpui|bezel-gpui) v(\S+)", result.stdout, re.M))
-        assert engines == {("gpui-pre", ENGINE_VERSION)}, f"expected one vendored engine identity, found {engines}"
+        assert engines == {("gpui-fast", ENGINE_VERSION)}, f"expected one vendored engine identity, found {engines}"
 
     print("beckon-kit: independent dependencies, one local GPUI engine, same-version licensed vendors, authored modules ≤ 600 lines")
 

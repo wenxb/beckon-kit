@@ -3,8 +3,8 @@
 ## 来源与范围
 
 源码归 [wenxb/beckon-kit](https://github.com/wenxb/beckon-kit) 独立仓库维护。
-发布包为 crates.io `gpui-pre* = 0.3.9`，上游快照为 Zed
-`93d745668805029476e6d7fbb19652116fed51de`。八个 vendor crate 保留 Apache-2.0
+发布包为 crates.io `gpui-fast* = 0.1.24`，基于官方独立 `gpui 0.3.0`
+（`zed-industries/gpui`，上游提交 `b0c463b`）。十一个 vendor crate 保留 Apache-2.0
 许可证和原 package/version；只引入文本源码与清单，没有复制图片/字体资源。
 
 这是实时毛玻璃与窗口根容器所需的同版本引擎扩展，不切换 Bezel fork，也不移植任何 Bezel 实现。
@@ -12,14 +12,14 @@ Bezel 仅参考公开材质行为文档；`beckon-kit` 的组件、状态和新�
 
 | 本地 crate | 本次职责 |
 | --- | --- |
-| `gpui-pre` | scene 原语/屏障/重放；Window API；默认 false 的平台能力；test-support |
-| `gpui-pre-wgpu` | 中间场景、区域 halo、高斯滤波与合成；透明离屏测试入口 |
-| `gpui-pre-linux` | X11/Wayland window 查询各自 renderer 的实际能力 |
-| `gpui-pre-apple` / `gpui-pre-windows` | 处理新增 PrimitiveBatch 的兼容分支；不广告模糊支持 |
-| `gpui-pre-platform` | 同版本平台入口，连接库内各平台后端 |
-| `gpui-pre-macos` / `gpui-pre-web` | 同版本平台装配依赖，保持引擎类型身份一致 |
+| `gpui-fast` | 核心 standalone `gpui` 与 `fast/` 增量渲染；scene 原语/屏障/重放；Window API；test-support |
+| `gpui-fast-platform` | 同版本平台入口，连接库内各平台后端 |
+| `gpui-fast-linux` / `gpui-fast-apple` / `gpui-fast-macos` / `gpui-fast-windows` / `gpui-fast-web` / `gpui-fast-ios` | 平台后端实现与窗口/输入/显示能力 |
+| `gpui-fast-wgpu` | WGPU 渲染器、backdrop/display-color 合成、离屏 headless 与快照捕获 |
+| `gpui-fast-d3d11` | Windows Direct3D 11 渲染器 |
+| `gpui-fast-macros` | 派生与元素宏 |
 
-`gpui-pre-linux` 原有 Wayland 身份初始化修复是前序工作，升级时不得误删。
+`gpui-fast-linux` 原有 Wayland 身份初始化修复是前序工作，升级时不得误删。
 窗口扩展另补运行时最小尺寸、Wayland 状态变化通知与输入区域能力区分。
 
 ## 窗口裁剪与装配扩展
@@ -81,20 +81,19 @@ WGPU / Metal / DirectX 描边内缘先将覆盖率乘到描边 alpha，再做 so
 动画帧请求，不依赖这段弹簧实现；该补丁保留为引擎能力，不修改其他调用方。
 
 
-## 增量渲染、布局复用与瓦片层（`gpui-fast` 合入）
+## 增量渲染、布局复用与瓦片层（`gpui-fast` 0.1.24）
 
-在同一 `gpui-pre* = 0.3.9`（Zed `93d745668805029476e6d7fbb19652116fed51de`）基线上合入 `longbridge/gpui-fast`（`37f3959`）的 `fast/` 增量渲染与布局管线，并与上述毛玻璃、分组圆角裁剪与 `test-support` 观测层打通：
+在 `gpui-fast 0.1.24`（官方独立 `gpui 0.3.0`，上游提交 `b0c463b`）基线上合入 `longbridge/gpui-fast` 的 `fast/` 增量渲染与布局管线，并与上述毛玻璃、分组圆角裁剪与 `test-support` 观测层打通：
 
-- **视图保留与局部拼接（Retained Subtrees & Splicing，`gpui-pre/src/fast/retained.rs`、`splice.rs`、`dependencies.rs`）**：自动追踪每个 `Entity<V: Render>` 读取的实体、全局状态、滚动/列表版本及悬停状态；未变更子树直接复用上一帧布局、hitbox、dispatch 节点、绘制原语与 `test-support` `element_snapshots`；父视图仅因嵌套子视图更新而变脏时，仅重绘变脏子视图并拼接前后区间。
-- **Taffy 节点跨帧保留与文本测量 Carry/Replay（`gpui-pre/src/fast/layout.rs`、`text.rs`）**：跨帧保留 Taffy 树节点与缓存，仅在样式指纹、子节点列表或测量结果实际变化时写回；文本未变或尺寸约束结果不变时不触发祖先重新布局。
-- **滚动瓦片层（Scroll Layers，`gpui-pre/src/fast/layers/`、`gpui-pre-wgpu/src/fast/layers/`）**：满足不透明纯色底的滚动容器在连续滚动时将内容栅格化为 GPU 瓦片并在偏移变化时直接合成；含 `BackdropBlur` 或 `StartRoundedClip` / `EndRoundedClip` 屏障的子树自动回退至 `Bypass` 直接渲染，保证毛玻璃实时采样当前帧背景。
-- **容器级滚动悬停冻结（`gpui-pre/src/fast/layers/hover_freeze.rs`、`elements/div.rs`、`elements/list.rs`）**：仅当滚动容器经边界 clamp 后实际产生偏移变化（含 `ScrollHandle` 平滑滚动帧）时，冻结**该容器子 hitbox 区间**内的 hover 与 tooltip 直至指针真实移动，并回收滚出虚拟视口的 `on_hover` 监听；容器外元素、祖先控件与 `deferred` 浮层零闪烁。
-- **WGPU 单次实例上传、BindGroup 缓存与路径分组光栅化（`gpui-pre-wgpu/src/fast/frame.rs`）**：全帧图元与路径顶点合并为单次 `write_buffer_with` 上传，复用 `BindGroupCache`，不重叠的路径批次合并光栅化 pass，并在 `draw_scene` / `record` 内原生接入 `PrimitiveBatch::RoundedClips`、`PrimitiveBatch::BackdropBlurs` 与 `backdrop.present`。
+- **视图保留与局部拼接（Retained Subtrees & Splicing，`gpui-fast/src/fast/retained.rs`、`splice.rs`、`dependencies.rs`）**：自动追踪每个 `Entity<V: Render>` 读取的实体、全局状态、滚动/列表版本及悬停状态；未变更子树直接复用上一帧布局、hitbox、dispatch 节点、绘制原语与 `test-support` `element_snapshots`；父视图仅因嵌套子视图更新而变脏时，仅重绘变脏子视图并拼接前后区间。
+- **Taffy 节点跨帧保留与文本测量 Carry/Replay（`gpui-fast/src/fast/layout.rs`、`text.rs`）**：跨帧保留 Taffy 树节点与缓存，仅在样式指纹、子节点列表或测量结果实际变化时写回；文本未变或尺寸约束结果不变时不触发祖先重新布局。
+- **滚动瓦片层（Scroll Layers，`gpui-fast/src/fast/layers/`、`gpui-fast-wgpu/src/fast/layers/`）**：满足不透明纯色底的滚动容器在连续滚动时将内容栅格化为 GPU 瓦片并在偏移变化时直接合成；含 `BackdropBlur` 或 `StartRoundedClip` / `EndRoundedClip` 屏障的子树自动回退至 `Bypass` 直接渲染，保证毛玻璃实时采样当前帧背景。
+- **容器级滚动悬停冻结（`gpui-fast/src/fast/layers/hover_freeze.rs`、`elements/div.rs`、`elements/list.rs`）**：仅当滚动容器经边界 clamp 后实际产生偏移变化（含 `ScrollHandle` 平滑滚动帧）时，冻结**该容器子 hitbox 区间**内的 hover 与 tooltip 直至指针真实移动，并回收滚出虚拟视口的 `on_hover` 监听；容器外元素、祖先控件与 `deferred` 浮层零闪烁。
+- **WGPU 帧图与分组光栅化（`gpui-fast-wgpu/src/fast/frame.rs`）**：按 planned scene graph 批量上传实例与瓦片，在 `draw_scene` / `record` 内原生接入 `PrimitiveBatch::RoundedClips`、`PrimitiveBatch::BackdropBlurs`、display color 1D LUT 与 `backdrop.present`；`wgpu_renderer/snapshot.rs` 保留单次离屏 RGBA 捕获。
 ## 维护边界
 
-- 普通根 package 的 `Cargo.toml` 与八个 vendor 包的相对 path 依赖是接线点；库内和消费者均无 `[patch.crates-io]`，不修改 Cargo registry 缓存。
-- `scene/`、`window/backdrop.rs`、`app/test_context/backdrop.rs`、WGPU 的 `backdrop/`
-  以及 `wgpu_renderer/frame.rs` / `headless.rs` / `snapshot.rs` 为拆分后的聚焦模块，均不超过 600 行。
+- 普通根 package 的 `Cargo.toml` 与十一个 vendor 包的相对 path 依赖是接线点；库内和消费者均无 `[patch.crates-io]`，不修改 Cargo registry 缓存。
+- `scene/`、`window/backdrop.rs`、`window/rounded_clip.rs`、`window/inherited_scope.rs`、`app/test_context/backdrop.rs`、WGPU 的 `backdrop/`、`display_color/` 以及 `wgpu_renderer/snapshot.rs` 为拆分后的聚焦模块，均不超过 600 行。
 - 上游遗留大文件仍保持上游主体；不为行数口号重构无关平台代码。
 - 普通场景不建模糊 pipeline/纹理，仍走直接渲染。模糊资源只在需要时创建并复用。
 - 基本 GPU 测试不依赖资产。因为没有 vendored 图片/字体，完整上游 examples/test

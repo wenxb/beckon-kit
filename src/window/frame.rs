@@ -212,12 +212,6 @@ impl Frame {
         }
     }
 }
-impl IntoElement for Frame {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for Frame {
     type RequestLayoutState = (LayoutId, RoundedClip);
     type PrepaintState = Vec<(Vec<Hitbox>, ResizeEdge)>;

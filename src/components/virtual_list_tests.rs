@@ -102,7 +102,7 @@ fn virtual_list_scroll_reuses_identity_and_clicks_the_visible_row_id(cx: &mut Te
     assert_eq!(scroll.0.borrow().base_handle.offset(), offset);
 
     let bounds = test_support::bounds(cx, window, "virtual-row-9000");
-    gpui::VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent {
+    gpui::VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-64.0))),
         ..Default::default()

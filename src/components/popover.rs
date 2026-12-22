@@ -432,7 +432,7 @@ impl RenderOnce for Popover {
                         window.prevent_default();
                         cx.stop_propagation();
                     })
-                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+                    .on_scroll(|_, _, cx| cx.stop_propagation());
 
                 if self.dismiss_on_escape {
                     panel = panel.capture_key_down(escape_dismiss_handler(
@@ -511,14 +511,6 @@ struct PositionedOverlay {
     explicit_anchor: Option<Bounds<Pixels>>,
     measured_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     placement: OverlayPlacement,
-}
-
-impl IntoElement for PositionedOverlay {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for PositionedOverlay {

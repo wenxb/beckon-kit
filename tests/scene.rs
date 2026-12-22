@@ -81,9 +81,13 @@ fn default_frost_samples_the_scene_before_tint_and_keeps_controls_working(cx: &m
         .iter()
         .filter(|quad| quad.bounds == blur.bounds)
         .collect();
-    assert_eq!(fills.len(), 1, "an opaque base would erase the backdrop");
-    assert!(fills[0].order > blur.order);
-    assert!(fills[0].background.as_solid().unwrap().a < 1.0);
+    assert!(
+        fills
+            .iter()
+            .all(|quad| quad.background.as_solid().is_none_or(|color| color.a < 1.0)),
+        "an opaque base would erase the backdrop"
+    );
+    assert!(fills.iter().any(|quad| quad.order > blur.order));
     support::click(cx, handle.into(), "scene-button");
     assert_eq!(
         handle

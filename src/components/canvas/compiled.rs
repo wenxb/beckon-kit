@@ -33,8 +33,8 @@ enum Drawing {
         stroke: Option<Stroke>,
     },
     Paths {
-        fill: Option<(Path<Pixels>, Hsla)>,
-        stroke: Option<(Path<Pixels>, Hsla)>,
+        fill: Option<(Path, Hsla)>,
+        stroke: Option<(Path, Hsla)>,
     },
     Text {
         origin: Point,
@@ -400,11 +400,8 @@ fn gpui_bounds(rect: Rect, origin: gpui::Point<Pixels>) -> Bounds<Pixels> {
     )
 }
 
-fn offset_path(path: &mut Path<Pixels>, offset: gpui::Point<Pixels>) {
-    path.bounds.origin += offset;
-    for vertex in &mut path.vertices {
-        vertex.xy_position += offset;
-    }
+fn offset_path(path: &mut Path, offset: gpui::Point<Pixels>) {
+    *path = path.translated(offset);
 }
 
 fn push_ellipse(builder: &mut PathBuilder, rect: Rect) {

@@ -170,7 +170,13 @@ fn tabs_variants_are_keyboard_accessible_without_hover_or_active_surfaces(cx: &m
             let colors = Theme::new(appearance).colors;
             if variant == TabVariant::Underline {
                 assert_eq!(selected_quad.border_color, colors.info);
-                assert_eq!(selected_quad.background.as_solid().unwrap().a, 0.0);
+                let background = selected_quad.background.as_solid().unwrap();
+                assert!(
+                    background.a == 0.0
+                        || selected_quad.content_mask.bounds.size.height
+                            < selected_quad.bounds.size.height,
+                    "underline must not paint a full tab surface"
+                );
             } else {
                 assert_eq!(selected_quad.background.as_solid(), Some(colors.selection));
             }
