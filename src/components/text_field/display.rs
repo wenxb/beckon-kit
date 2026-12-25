@@ -6,9 +6,18 @@ use unicode_segmentation::UnicodeSegmentation;
 /// Mapping segment between raw source UTF-8 bytes and shaped display UTF-8 bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextProjectionSegment {
-    Visible { src: Range<usize>, disp: Range<usize> },
-    Concealed { src: Range<usize>, disp_pos: usize },
-    Injected { src_pos: usize, disp: Range<usize> },
+    Visible {
+        src: Range<usize>,
+        disp: Range<usize>,
+    },
+    Concealed {
+        src: Range<usize>,
+        disp_pos: usize,
+    },
+    Injected {
+        src_pos: usize,
+        disp: Range<usize>,
+    },
 }
 
 /// Custom display text, styled runs, and source↔display mapping returned by a `TextFieldExtension`.

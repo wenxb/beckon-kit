@@ -885,6 +885,7 @@ struct Shadow {
     Corners shape_corner_radii;
     uint inset;
     uint pad; // align to 8 bytes
+    Bounds element_bounds;
 };
 
 struct PreparedBlurredRoundedRect {

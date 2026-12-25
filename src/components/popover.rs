@@ -122,8 +122,9 @@ impl Popover {
         mut self,
         build: impl FnOnce(&mut Window, &mut App) -> E + 'static,
     ) -> Self {
-        self.content_builders
-            .push(Box::new(move |window, cx| build(window, cx).into_any_element()));
+        self.content_builders.push(Box::new(move |window, cx| {
+            build(window, cx).into_any_element()
+        }));
         self
     }
 
@@ -281,7 +282,14 @@ fn dismiss_popover(
     window: &mut Window,
     cx: &mut App,
 ) {
-    close_and_restore(state_entity, restore_focus, auto_focus, popup_focus, window, cx);
+    close_and_restore(
+        state_entity,
+        restore_focus,
+        auto_focus,
+        popup_focus,
+        window,
+        cx,
+    );
     if let Some(callback) = on_close {
         callback(&(), window, cx);
     }
@@ -297,7 +305,15 @@ fn escape_dismiss_handler(
 ) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
         if !event.keystroke.modifiers.modified() && event.keystroke.key.as_str() == "escape" {
-            dismiss_popover(&state, restore_focus, auto_focus, &focus, &on_close, window, cx);
+            dismiss_popover(
+                &state,
+                restore_focus,
+                auto_focus,
+                &focus,
+                &on_close,
+                window,
+                cx,
+            );
             window.prevent_default();
             cx.stop_propagation();
         }
@@ -354,7 +370,7 @@ impl RenderOnce for Popover {
                 anchor_box = anchor_box.child(
                     canvas(move |bounds, _, _| sink.set(Some(bounds)), |_, _, _, _| {})
                         .absolute()
-                        .size_full(),
+                        .inset_0(),
                 );
             }
         } else {

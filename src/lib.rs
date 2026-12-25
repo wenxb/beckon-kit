@@ -38,7 +38,10 @@ where
 
 pub mod prelude {
     pub use crate::components::*;
-    pub use crate::material::{BackdropImage, ImagePlane, Material, PreparedImage, SceneBackdrop};
+    pub use crate::material::{
+        BackdropImage, ImageFit, ImagePlacement, ImagePlane, ImagePrepOptions, Material,
+        PreparationError, PreparedImage, SceneBackdrop,
+    };
     pub use crate::overlay::{
         FocusRestore, OverlayAlign, OverlayPlacement, OverlaySide, ResolvedOverlay,
         SubmenuCorridor, is_in_submenu_corridor, resolve_overlay_bounds,

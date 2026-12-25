@@ -335,9 +335,7 @@ fn popover_supports_explicit_anchor_frosted_surface_and_focus_restore_clear(
 }
 
 #[gpui::test]
-fn popover_content_with_is_lazy_while_closed_and_evaluates_when_mounted(
-    cx: &mut TestAppContext,
-) {
+fn popover_content_with_is_lazy_while_closed_and_evaluates_when_mounted(cx: &mut TestAppContext) {
     use std::{cell::Cell, rc::Rc};
 
     struct LazyHost {
@@ -352,7 +350,10 @@ fn popover_content_with_is_lazy_while_closed_and_evaluates_when_mounted(
             Root::new("lazy-root").child(
                 Popover::new("lazy-popover", self.open)
                     .keep_mounted(self.keep_mounted)
-                    .anchor_bounds(Bounds::new(point(px(40.0), px(40.0)), size(px(80.0), px(28.0))))
+                    .anchor_bounds(Bounds::new(
+                        point(px(40.0), px(40.0)),
+                        size(px(80.0), px(28.0)),
+                    ))
                     .content_with(move |_, _| {
                         builds.set(builds.get() + 1);
                         div().id("lazy-body").child("Built lazily")

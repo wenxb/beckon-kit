@@ -230,11 +230,9 @@ impl RenderOnce for SegmentedControl {
                     move |b, _, cx| {
                         let x = f32::from(b.origin.x);
                         let y = f32::from(b.origin.y);
-                        if track_ent
-                            .read(cx)
-                            .track_origin
-                            .is_none_or(|(px0, py0)| (px0 - x).abs() > 0.25 || (py0 - y).abs() > 0.25)
-                        {
+                        if track_ent.read(cx).track_origin.is_none_or(|(px0, py0)| {
+                            (px0 - x).abs() > 0.25 || (py0 - y).abs() > 0.25
+                        }) {
                             track_ent.update(cx, |st, _| {
                                 st.track_origin = Some((x, y));
                             });

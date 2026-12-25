@@ -5745,24 +5745,36 @@ impl Window {
             if shadow.inset {
                 continue;
             }
+            let element_bounds = Bounds::from_corners(
+                point(
+                    ScaledPixels(bounds.left().0 * scale_factor),
+                    ScaledPixels(bounds.top().0 * scale_factor),
+                ),
+                point(
+                    ScaledPixels(bounds.right().0 * scale_factor),
+                    ScaledPixels(bounds.bottom().0 * scale_factor),
+                ),
+            );
             let shape_bounds =
                 self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
             if shape_bounds.is_empty() {
                 continue;
             }
             let blur_radius = shadow.blur_radius.scale(scale_factor);
+            let scaled_radii = corner_radii.scale(scale_factor);
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
                 // Leave room for the tail of the blur.
                 bounds: shape_bounds.dilate(blur_radius * 3.),
                 content_mask,
-                corner_radii: Corners::default(),
+                corner_radii: scaled_radii,
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
-                shape_corner_radii: corner_radii.scale(scale_factor),
+                shape_corner_radii: scaled_radii,
                 inset: false.into(),
                 pad: 0,
+                element_bounds,
             });
         }
     }
@@ -5808,6 +5820,7 @@ impl Window {
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
                 pad: 0,
+                element_bounds,
             });
         }
     }

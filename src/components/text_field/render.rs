@@ -146,9 +146,9 @@ impl Render for TextField {
             };
             let now = cx.background_executor().now();
             let allow_unversioned_blink_hit = blink_only
-                && self
-                    .last_project_at
-                    .is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_millis(100));
+                && self.last_project_at.is_some_and(|t| {
+                    now.saturating_duration_since(t) >= Duration::from_millis(100)
+                });
             let can_reuse = (ext_key.is_some() || allow_unversioned_blink_hit)
                 && self
                     .projection_cache
@@ -179,7 +179,13 @@ impl Render for TextField {
             {
                 (disp.clone(), proj.runs.clone())
             } else {
-                self.default_display_and_runs(buffer_rev, &marked_bytes, &font, ink, theme.colors.focus)
+                self.default_display_and_runs(
+                    buffer_rev,
+                    &marked_bytes,
+                    &font,
+                    ink,
+                    theme.colors.focus,
+                )
             }
         } else {
             self.default_display_and_runs(buffer_rev, &marked_bytes, &font, ink, theme.colors.focus)
@@ -385,9 +391,7 @@ impl Render for TextField {
                         let ime_moved = if enabled && field.focus.is_focused(window) {
                             let anchor = marked_bytes.as_ref().map_or(head, |m| m.start);
                             let pos = geometry.position(anchor);
-                            let x = pos
-                                .x
-                                .clamp(geometry.bounds.left(), geometry.bounds.right());
+                            let x = pos.x.clamp(geometry.bounds.left(), geometry.bounds.right());
                             let y = pos.y.clamp(
                                 geometry.bounds.top(),
                                 (geometry.bounds.bottom() - geometry.line_height)

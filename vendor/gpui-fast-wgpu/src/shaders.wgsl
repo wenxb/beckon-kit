@@ -1043,6 +1043,8 @@ struct Shadow {
     // 0 = drop shadow, 1 = inset shadow.
     inset: u32,
     pad: u32, // align to 8 bytes
+    // The un-offset element rect a drop shadow stays outside of.
+    element_bounds: Bounds,
 }
 
 struct ShadowVarying {
@@ -1062,6 +1064,7 @@ struct ShadowVarying {
     @location(9) @interpolate(flat) shape_corner_radii: vec4<f32>,
     // The blur radius, and whether the shadow is inset.
     @location(10) @interpolate(flat) blur_radius_and_inset: vec2<f32>,
+    @location(11) @interpolate(flat) element_bounds: vec4<f32>,
 }
 
 struct PreparedBlurredRoundedRect {
@@ -1147,6 +1150,7 @@ fn vs_shadow(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) ins
     out.bounds = vec4<f32>(shadow.bounds.origin, shadow.bounds.size);
     out.corner_radii = corners_to_vec4(shadow.corner_radii);
     out.shape_bounds = vec4<f32>(shadow.shape_bounds.origin, shadow.shape_bounds.size);
+    out.element_bounds = vec4<f32>(shadow.element_bounds.origin, shadow.element_bounds.size);
     out.shape_corner_radii = corners_to_vec4(shadow.shape_corner_radii);
     out.blur_radius_and_inset = vec2<f32>(shadow.blur_radius, f32(shadow.inset));
     return out;
@@ -1160,6 +1164,7 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
     shadow.bounds = Bounds(input.bounds.xy, input.bounds.zw);
     shadow.corner_radii = vec4_to_corners(input.corner_radii);
     shadow.shape_bounds = Bounds(input.shape_bounds.xy, input.shape_bounds.zw);
+    shadow.element_bounds = Bounds(input.element_bounds.xy, input.element_bounds.zw);
     shadow.shape_corner_radii = vec4_to_corners(input.shape_corner_radii);
 
     var alpha: f32;
@@ -1179,11 +1184,11 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         alpha = 1.0 - alpha;
         let element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
         alpha *= saturate(0.5 - element_distance);
-    } else if (all(shadow.shape_bounds.size > vec2<f32>(0.0))) {
-        // Drop shadows stay outside the element rect so translucent/frosted surfaces
-        // are not darkened across their own interior.
-        let element_distance = quad_sdf(input.position.xy, shadow.shape_bounds,
-                                        shadow.shape_corner_radii);
+    } else if (all(shadow.element_bounds.size > vec2<f32>(0.0))) {
+        // Drop shadows stay outside the element rect (not the offset/spread silhouette)
+        // so translucent/frosted surfaces are not darkened and no gap opens at the edge.
+        let element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
+                                        shadow.corner_radii);
         alpha *= saturate(element_distance + 0.5);
     }
 

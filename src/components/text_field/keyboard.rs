@@ -49,9 +49,9 @@ impl TextField {
                             .extension
                             .as_ref()
                             .and_then(|ext| {
-                                ext.try_borrow()
-                                    .ok()
-                                    .and_then(|e| e.on_copy_selection(self.buffer.text(), selection.clone()))
+                                ext.try_borrow().ok().and_then(|e| {
+                                    e.on_copy_selection(self.buffer.text(), selection.clone())
+                                })
                             })
                             .unwrap_or_else(|| self.buffer.text()[selection].to_owned());
                         cx.write_to_clipboard(ClipboardItem::new_string(copied));
@@ -204,7 +204,9 @@ impl TextField {
             "left" => self.buffer.move_horizontal(false, modifiers.shift, word),
             "right" => self.buffer.move_horizontal(true, modifiers.shift, word),
             "home" | "up" => self.buffer.move_to(0, modifiers.shift),
-            "end" | "down" => self.buffer.move_to(self.buffer.text().len(), modifiers.shift),
+            "end" | "down" => self
+                .buffer
+                .move_to(self.buffer.text().len(), modifiers.shift),
             _ => return false,
         }
         self.preferred_x = None;

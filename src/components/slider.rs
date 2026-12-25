@@ -185,9 +185,8 @@ fn paint_track(
     } else {
         colors.disabled
     };
-    window.paint_quad(
-        fill(Bounds::new(origin, size(width, track_h)), track_bg).corner_radii(half_h),
-    );
+    window
+        .paint_quad(fill(Bounds::new(origin, size(width, track_h)), track_bg).corner_radii(half_h));
     let x = width * fraction.clamp(0.0, 1.0);
     window.paint_quad(fill(Bounds::new(origin, size(x, track_h)), active).corner_radii(half_h));
     let radius = appearance.thumb_radius + px(press);
@@ -361,7 +360,8 @@ impl RenderOnce for Slider {
                 move |bounds, _, cx| {
                     let presentation = fraction.clamp(0.0, 1.0);
                     let cur = bounds_drag.read(cx);
-                    if cur.bounds != bounds || (cur.presentation - presentation).abs() > f32::EPSILON
+                    if cur.bounds != bounds
+                        || (cur.presentation - presentation).abs() > f32::EPSILON
                     {
                         bounds_drag.update(cx, |drag, _| {
                             drag.bounds = bounds;
@@ -370,7 +370,9 @@ impl RenderOnce for Slider {
                     }
                 },
                 move |bounds, _, window, _| {
-                    paint_track(bounds, fraction, press.0, &colors, appearance, enabled, window);
+                    paint_track(
+                        bounds, fraction, press.0, &colors, appearance, enabled, window,
+                    );
                     if !enabled {
                         return;
                     }

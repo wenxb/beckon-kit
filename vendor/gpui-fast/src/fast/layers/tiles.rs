@@ -216,6 +216,7 @@ fn hash_primitive(primitive: &Primitive, tile: &Bounds<ScaledPixels>, hasher: &m
             hash_mask(&shadow.content_mask, tile, hasher);
             hash_hsla(&shadow.color, hasher);
             hash_bounds(&shadow.shape_bounds, hasher);
+            hash_bounds(&shadow.element_bounds, hasher);
             hash_corners(&shadow.shape_corner_radii, hasher);
             hasher.write_u8(shadow.inset.as_bool() as u8);
         }

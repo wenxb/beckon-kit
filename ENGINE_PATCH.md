@@ -57,10 +57,21 @@ Bezel 仅参考公开材质行为文档；`beckon-kit` 的组件、状态和新�
   `ClipCursor` + 中心锚点回弹；失焦与窗口销毁时自动解锁。
 - `BackdropBlur::mask_tile` 与 `Window::paint_backdrop_blur_masked` 支持以 sprite atlas 中
   已光栅化的任意形状 alpha 遮罩单次合成毛玻璃高斯模糊，供异形/扇形毛玻璃复用且避免二次模糊。
-- `gpui-pre-linux` Wayland `wl_pointer` 轴事件改在 `wl_pointer::Event::Frame` 内统一解析并每帧
-  重置当帧 `axis_source`，按 `discrete`/`AxisValue120` → `Wheel|WheelTilt` → `Finger|Continuous`
-  顺序生成 `ScrollDelta`，消除 `Axis` 先于 `AxisSource` 到达或触控板之后切回鼠标滚轮时误发
-  `ScrollDelta::Pixels` 的问题。
+- 外投影 `Shadow` 图元新增 `element_bounds`（同步 WGPU / WebGL / D3D11 布局与平移、缩放、瓦片哈希），
+  WGPU 片元按元素本体而非偏移/spread 后的 `shape_bounds` 裁掉投影内部，修复半透明元素外投影在
+  元素边缘出现亮缝与底部亮带的问题。
+- `Path::translated`：新上游将 `Path` 改为非泛型并以私有曲线存储；补充逻辑像素平移构造入口，
+  供宿主的缓存路径重放复用时不必重建路径。
+- `gpui-fast-linux` 的 Wayland `wl_pointer` 轴事件由上游 `fast::wayland_wheel` 在
+  `wl_pointer::Event::Frame` 内统一解析；升级后保留该路径，并保留指针锁定、颜色 LUT / ICC
+  profile 与窗口记录能力。
+- `Window::with_element_opacity` 由 `pub(crate)` 放开为 `pub`，供材质与自定义绘制元素复用 GPU
+  级元素透明度乘算（`PolychromeSprite` 等图元无需 CPU 重算纹理）。
+- `gpui-fast-wgpu` 的默认字体渲染参数在非线性 `Bgra8Unorm` 表面上启用光学 Gamma（`1.8`）与
+  对比度增强（`0.5`，仍可由 `ZED_FONTS_*` 环境变量覆盖），消除深底细笔画发虚与浅底边缘发脏；
+  `gpui-fast` 的 `Window::should_use_subpixel_rendering` 在 `PlatformDefault` 下保持透明窗禁用
+  子像素渲染，但当宿主显式设置 `TextRenderingMode::Subpixel` 且 GPU 支持 dual-source blending
+  时放行（适用于仅客户端外框圆角/阴影透明、内部画布全不透明的 Linux 窗口）。
 
 尚未经过真实 macOS / Windows 设备验收；补丁不把默认 Server decoration 当成系统
 圆角半径证据，不承诺任意原生阴影参数。

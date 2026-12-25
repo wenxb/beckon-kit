@@ -821,6 +821,7 @@ fn scale_primitive(primitive: &mut Primitive, anchor: crate::Point<ScaledPixels>
         Primitive::Shadow(shadow) => {
             shadow.bounds = scale_bounds(shadow.bounds, anchor, s);
             shadow.shape_bounds = scale_bounds(shadow.shape_bounds, anchor, s);
+            shadow.element_bounds = scale_bounds(shadow.element_bounds, anchor, s);
             shadow.content_mask.bounds = scale_bounds(shadow.content_mask.bounds, anchor, s);
             shadow.corner_radii = scale_corners(shadow.corner_radii, s);
             shadow.shape_corner_radii = scale_corners(shadow.shape_corner_radii, s);
@@ -1406,6 +1407,9 @@ pub struct Shadow {
     pub shape_corner_radii: Corners<ScaledPixels>,
     pub inset: PaddedBool32,
     pub pad: u32, // align to 8 bytes
+    /// Un-offset element rect: drop shadows stay outside this rect so translucent
+    /// surfaces are not darkened across their interior.
+    pub element_bounds: Bounds<ScaledPixels>,
 }
 
 impl From<Shadow> for Primitive {

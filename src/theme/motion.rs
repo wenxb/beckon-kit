@@ -46,9 +46,7 @@ pub(crate) fn control_transition<T: SpringTarget>(
     });
     {
         let (transition, _) = state.read(cx);
-        if transition.target == next
-            && transition.value == next
-            && transition.elapsed >= TRANSITION
+        if transition.target == next && transition.value == next && transition.elapsed >= TRANSITION
         {
             return target.resolve(transition.value);
         }

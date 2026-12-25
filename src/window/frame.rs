@@ -64,11 +64,7 @@ fn paint_outer_border(
         bottom: snap_outer_width(width, insets.bottom, scale),
         left: snap_outer_width(width, insets.left, scale),
     };
-    if out.top <= px(0.0)
-        && out.right <= px(0.0)
-        && out.bottom <= px(0.0)
-        && out.left <= px(0.0)
-    {
+    if out.top <= px(0.0) && out.right <= px(0.0) && out.bottom <= px(0.0) && out.left <= px(0.0) {
         return;
     }
     let overlap = if rounded_clip_supported {
@@ -159,7 +155,10 @@ fn paint_clipped_border(
     };
     let expanded_bounds = Bounds::from_corners(
         point(visible.left() - dilate.left, visible.top() - dilate.top),
-        point(visible.right() + dilate.right, visible.bottom() + dilate.bottom),
+        point(
+            visible.right() + dilate.right,
+            visible.bottom() + dilate.bottom,
+        ),
     );
     let expanded_widths = Edges {
         top: border_widths.top + dilate.top,

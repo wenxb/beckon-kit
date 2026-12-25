@@ -2,7 +2,9 @@
 
 mod support;
 
-use gpui::{Corners, DevicePixels, PlatformHeadlessRenderer, ScaledPixels, Scene, size};
+use gpui::{
+    ContentMask, Corners, DevicePixels, PlatformHeadlessRenderer, ScaledPixels, Scene, Shadow, size,
+};
 use support::scene::{blur, bounds, quad, stripes};
 
 fn renderer() -> Box<dyn PlatformHeadlessRenderer> {
@@ -452,6 +454,45 @@ fn display_color_lut_models_gamma_without_affecting_headless_srgb_capture() {
         .render_scene_to_image(&scene, sz)
         .expect("post capture sRGB");
     assert_eq!(post_capture.get_pixel(8, 16).0, [0x1e, 0x20, 0x24, 0xff]);
+}
+
+#[test]
+fn drop_shadow_is_clipped_to_element_bounds_not_offset_silhouette() {
+    let mut renderer = renderer();
+    let canvas = bounds(0.0, 0.0, 128.0, 128.0);
+    let element = bounds(40.0, 20.0, 40.0, 40.0);
+    let mut scene = Scene::default();
+    scene.insert_primitive(quad(canvas, gpui::rgb(0xffffff).into()));
+    // 50% black shadow shifted 10px down; its silhouette protrudes below the element.
+    scene.insert_primitive(Shadow {
+        order: 0,
+        blur_radius: ScaledPixels(4.0),
+        bounds: bounds(28.0, 18.0, 64.0, 64.0),
+        corner_radii: Corners::default(),
+        content_mask: ContentMask { bounds: canvas },
+        color: gpui::rgba(0x00000080).into(),
+        shape_bounds: bounds(40.0, 30.0, 40.0, 40.0),
+        shape_corner_radii: Corners::default(),
+        inset: false.into(),
+        pad: 0,
+        element_bounds: element,
+    });
+    // Translucent white card over the element: the shadow must not darken its interior.
+    scene.insert_primitive(quad(element, gpui::rgba(0xffffff80).into()));
+    let pixels = render(renderer.as_mut(), &mut scene, 128, 128);
+
+    let interior = pixels.get_pixel(60, 40).0;
+    assert_eq!(
+        interior,
+        [255, 255, 255, 255],
+        "drop shadow must stay outside the element interior"
+    );
+
+    let lip = pixels.get_pixel(60, 65).0;
+    assert!(
+        lip[0] < 200,
+        "shadow must paint between element edge and offset silhouette (y=65): {lip:?}"
+    );
 }
 
 #[test]

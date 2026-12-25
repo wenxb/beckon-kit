@@ -213,6 +213,7 @@ fn content_in_parts_draws_each_tile_as_one_scene_does() {
                         shape_corner_radii: Default::default(),
                         inset: false.into(),
                         pad: 0,
+                        element_bounds: sp(100., y + 150., 300., 40.),
                     }
                     .into(),
                 ));
@@ -401,12 +402,14 @@ fn translation_moves_every_position_a_primitive_carries() {
         shape_corner_radii: Default::default(),
         inset: false.into(),
         pad: 0,
+        element_bounds: sp(9., 10., 11., 12.),
     };
     let Primitive::Shadow(moved) = translate(shadow.into()) else {
         unreachable!()
     };
     assert_eq!(moved.bounds, sp(8., -1., 3., 4.));
     assert_eq!(moved.shape_bounds, sp(12., 3., 7., 8.));
+    assert_eq!(moved.element_bounds, sp(16., 7., 11., 12.));
     assert_eq!(moved.content_mask.bounds, moved_mask);
     assert_eq!(moved.blur_radius, ScaledPixels(2.));
 
@@ -1807,6 +1810,7 @@ mod footprints {
             shape_corner_radii: Default::default(),
             inset: false.into(),
             pad: 0,
+            element_bounds: sp(400., 100., 100., 100.),
         }
     }
 

@@ -193,7 +193,10 @@ impl FieldGeometry {
             .source_index(if end { row.end } else { row.start })
     }
 
-    pub fn visual_row_at(&self, position: Point<Pixels>) -> Option<(usize, usize, Pixels, Pixels, &WrappedLine)> {
+    pub fn visual_row_at(
+        &self,
+        position: Point<Pixels>,
+    ) -> Option<(usize, usize, Pixels, Pixels, &WrappedLine)> {
         if self.rows.is_empty() || !self.bounds.contains(&position) {
             return None;
         }

@@ -28,9 +28,7 @@ pub(crate) fn normal_inset(style: &ClientFrame, resizable: bool) -> Pixels {
             (if resizable { px(6.0) } else { px(0.0) }).max(outer_border),
             |inset, s| {
                 inset.max(
-                    s.blur_radius * 3.0
-                        + s.spread_radius
-                        + s.offset.x.abs().max(s.offset.y.abs()),
+                    s.blur_radius * 3.0 + s.spread_radius + s.offset.x.abs().max(s.offset.y.abs()),
                 )
             },
         )

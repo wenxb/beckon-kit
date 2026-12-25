@@ -99,8 +99,7 @@ impl FieldLayout {
                     && (has_placeholder == cached.placeholder.is_some())
                     && (!has_placeholder
                         || (cached.key.placeholder == self.placeholder
-                            && cached.key.placeholder_run.as_ref()
-                                == Some(&self.placeholder_run))))
+                            && cached.key.placeholder_run.as_ref() == Some(&self.placeholder_run))))
                 .then(|| ShapedField {
                     wrap_width,
                     geometry: cached.geometry.clone(),

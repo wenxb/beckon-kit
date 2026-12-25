@@ -287,7 +287,10 @@ fn outer_border_draws_crisp_concentric_keyline_without_seam() {
         image.get_pixel(x - out_px - 1, mid_y).0,
         image.get_pixel(x + width + out_px, mid_y).0,
     ] {
-        assert_eq!(p[3], 0, "1dp past outer keyline must stay transparent: {p:?}");
+        assert_eq!(
+            p[3], 0,
+            "1dp past outer keyline must stay transparent: {p:?}"
+        );
     }
 
     // All 4 corners: no seam dip in (-0.4..0.4), keyline present in (0.55..scale+0.15),
@@ -329,7 +332,10 @@ fn outer_border_draws_crisp_concentric_keyline_without_seam() {
                     );
                     arc_checked += 1;
                 } else if d >= scale + 0.6 {
-                    assert_eq!(p[3], 0, "exterior past outer keyline must stay transparent at d={d}: {p:?}");
+                    assert_eq!(
+                        p[3], 0,
+                        "exterior past outer keyline must stay transparent at d={d}: {p:?}"
+                    );
                 }
             }
         }

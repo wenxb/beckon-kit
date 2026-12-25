@@ -410,6 +410,7 @@ fn move_with_clip(
         Primitive::Shadow(shadow) => {
             mv(&mut shadow.bounds);
             mv(&mut shadow.shape_bounds);
+            mv(&mut shadow.element_bounds);
             mask(&mut shadow.content_mask.bounds);
         }
         Primitive::Quad(quad) => {
