@@ -17,7 +17,7 @@ test-support = ["gpui/test-support", "platform", "gpui_platform/test-support", "
 [dependencies]
 # The sole public engine identity, including host imports through this crate.
 gpui = { package = "gpui-fast", path = "vendor/gpui-fast", version = "=0.1.24", default-features = false }
-gpui_platform = { package = "gpui-fast-platform", path = "vendor/gpui-fast-platform", version = "=0.1.24", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
+gpui_platform = { package = "gpui-fast-platform", path = "vendor/gpui-fast-platform", version = "=0.1.24", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 unicode-segmentation = "1.13"
 markdown = "1.0"

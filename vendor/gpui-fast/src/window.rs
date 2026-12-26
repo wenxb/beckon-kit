@@ -3872,8 +3872,8 @@ impl Window {
                 msg_send,
                 runtime::{AnyObject, Bool},
             };
-            use raw_window_handle::RawWindowHandle;
-            let Ok(handle) = self.window_handle() else {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let Ok(handle) = HasWindowHandle::window_handle(self) else {
                 return false;
             };
             let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
