@@ -216,6 +216,9 @@ impl MetalRenderer {
                     self.draw_native_views(range, instance_bindings, command_encoder)
                 }
                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
+                // This backend does not advertise scene-blur support; surfaces
+                // fall back to opaque before they can emit this primitive.
+                PrimitiveBatch::RoundedClips(_) | PrimitiveBatch::BackdropBlurs(_) => {}
             }
         }
 
