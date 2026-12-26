@@ -2941,13 +2941,13 @@ pub(crate) unsafe fn native_cursor(style: CursorStyle) -> *mut AnyObject {
             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
             CursorStyle::None => {
-                let image: id = msg_send![class!(NSImage), alloc];
-                let image: id = msg_send![image, initWithSize: NSSize::new(1.0, 1.0)];
-                let image: id = msg_send![image, autorelease];
-                let cursor: id = msg_send![class!(NSCursor), alloc];
-                let cursor: id = msg_send![
+                let image: *mut AnyObject = msg_send![class!(NSImage), alloc];
+                let image: *mut AnyObject = msg_send![image, initWithSize: NSSize::new(1.0, 1.0)];
+                let image: *mut AnyObject = msg_send![image, autorelease];
+                let cursor: *mut AnyObject = msg_send![class!(NSCursor), alloc];
+                let cursor: *mut AnyObject = msg_send![
                     cursor,
-                    initWithImage: image
+                    initWithImage: image,
                     hotSpot: NSPoint::new(0.0, 0.0)
                 ];
                 msg_send![cursor, autorelease]
@@ -3255,7 +3255,9 @@ pub(crate) extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_even
         if lock.pointer_locked
             && let PlatformInput::MouseMove(mm) = &event
         {
-            let (dx, dy) = unsafe { (native_event.deltaX() as f32, native_event.deltaY() as f32) };
+            let dx: f64 = unsafe { msg_send![native_event, deltaX] };
+            let dy: f64 = unsafe { msg_send![native_event, deltaY] };
+            let (dx, dy) = (dx as f32, dy as f32);
             if dx == 0.0 && dy == 0.0 {
                 return;
             }
